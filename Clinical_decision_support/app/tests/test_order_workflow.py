@@ -4,7 +4,6 @@ from datetime import date
 
 from frontend import diagnostics as dx
 from frontend import rcm
-from frontend.views.consultation import coverage_row
 
 RECORD = {"id": "ENC700100001", "ehr_encounter_id": "ENC700100001", "ehr_patient_id": "P1", "mrn": "MRN1"}
 
@@ -28,12 +27,6 @@ def test_self_pay_gets_the_uninsured_discount():
     benefits = rcm.plan_benefits({}, date(2026, 11, 28))
     line = rcm.adjudicate([rcm.ClaimLine("99213", "Visit", 315.0, ("I10",))], benefits)["lines"][0]
     assert benefits["payer_class"] == "Self-pay" and line["allowed"] == 189.0 and line["patient"] == 189.0 and line["payer"] == 0
-
-
-def test_registration_coverage_row_uses_policy_defaults():
-    row = coverage_row("P1", {"payer": "Aetna", "plan_type": "POS", "member_id": ""}, 2026)
-    assert row["Payer_Name"] == "Aetna" and row["Annual_Deductible_USD"] == 2000 and row["Copay_USD"] == 30
-    assert row["Member_ID"].startswith("MBR") and row["Effective_Date"] == "2026-01-01" and row["Status"] == "Active"
 
 
 def test_claims_use_only_accepted_diagnoses():

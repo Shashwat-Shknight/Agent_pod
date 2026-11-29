@@ -13,7 +13,7 @@ This branch fixes four gaps in the consultation-to-cash flow.
 
 | Step | Who | Screen | What happens | Gate |
 |---|---|---|---|---|
-| 1 Registration | Front desk | Consultations | Patient (MRN), primary insurance (payer, plan, member ID) and an encounter `ENC#########` are created in the EHR | First and last name; DOB for a new patient |
+| 1 Registration | Front desk | Consultations | Patient (MRN) and an encounter `ENC#########` are created in the EHR. Insurance is not collected on this screen (PHI minimum-necessary); coverage comes from the EHR record | First and last name; DOB for a new patient |
 | 2 Ambient scribe | Clinician | Consultations → Record | Speech → transcript → SOAP draft | — |
 | 3 CDS and orders | Clinician | Clinical Review & CDS | Harrison's-grounded recommendations. Tests are **ordered** (Routine / STAT) and nothing is marked performed. Prior authorization runs **silently** for gated studies, and only a status badge shows. | Orders only before signing |
 | 4 Sign | Clinician | SOAP Note & Sign | The note is authenticated and goes to the coding queue | Clinical Review · Approve |

@@ -191,36 +191,5 @@
   "self_pay": {
     "uninsured_discount": 0.4,
     "label": "Uninsured self-pay discount 40% (synthetic; financial-assistance patients are capped at AGB under 501(r))"
-  },
-  "registration_defaults": {
-    "_comment": "Benefits used when a new patient's coverage is captured at registration without plan details",
-    "PPO": {
-      "deductible": 1500,
-      "copay": 25
-    },
-    "HMO": {
-      "deductible": 1000,
-      "copay": 20
-    },
-    "POS": {
-      "deductible": 2000,
-      "copay": 30
-    },
-    "EPO": {
-      "deductible": 1500,
-      "copay": 25
-    },
-    "HDHP": {
-      "deductible": 3300,
-      "copay": 0
-    },
-    "Medicare": {
-      "deductible": 283,
-      "copay": 0
-    },
-    "Medicaid": {
-      "deductible": 0,
-      "copay": 4
-    }
   }
 }
