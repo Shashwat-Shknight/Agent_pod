@@ -186,7 +186,9 @@
     "CO-197": "Precertification/authorization absent",
     "CO-50": "Not deemed a medical necessity by the payer",
     "CO-27": "Expenses incurred after coverage terminated",
-    "CO-16": "Claim lacks information needed for adjudication"
+    "CO-16": "Claim lacks information needed for adjudication",
+    "DISC": "Uninsured self-pay discount (not a payer adjustment)",
+    "SELF": "Patient responsibility: no insurance on file"
   },
   "self_pay": {
     "uninsured_discount": 0.4,

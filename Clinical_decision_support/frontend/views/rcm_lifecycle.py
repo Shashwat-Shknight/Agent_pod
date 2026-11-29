@@ -31,7 +31,7 @@ def _step_index(account):
         return 1
     if status in {"Submitted", "Accepted"}:
         return 2
-    if status in {"Paid", "Partially denied", "Denied"}:
+    if status in {"Paid", "Partially denied", "Denied", "Self-pay"}:
         if balance <= 0.004 and account.get("Statement_Date"):
             return 5
         return 4 if account.get("Statement_Date") else 3
@@ -151,6 +151,11 @@ def render_claim_lifecycle(record, encounter_id, selected_claims, claims):
                       f"${line['payer']:,.2f}", f"${line['patient']:,.2f}", escape(", ".join(line["carc"]))]
                      for line in remittance["Lines"]],
                 )
+        if account.get("Claim_Status") == "Self-pay":
+            st.info("Self-pay encounter: there is no insurance to bill, so no payer claim is submitted. "
+                    "The patient statement was issued with the uninsured discount; record payments on Patient A/R.")
+            st.button("Open Patient A/R", key=f"rcm_open_ar_{encounter_id}", type="primary", on_click=go_to, args=("rcm_ar",))
+            return
         can_release = can("RCM Workspace", "Approve")
         with st.container(horizontal=True, gap="small"):
             st.button(

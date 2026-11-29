@@ -309,7 +309,7 @@ def adjudicate(lines: list[ClaimLine], benefits: dict[str, Any], *, primary_dx: 
             row["allowed"] = allowed
             row["contractual"] = money(charge - allowed)
             if row["contractual"] > 0:
-                row["carc"].append("CO-45")
+                row["carc"].append("DISC" if klass == "Self-pay" else "CO-45")
             copay = deductible = coinsurance = 0.0
             if klass == "Self-pay":
                 coinsurance = allowed
@@ -339,7 +339,10 @@ def adjudicate(lines: list[ClaimLine], benefits: dict[str, Any], *, primary_dx: 
                 oop_remaining = max(0.0, oop_remaining - patient)
             row.update(copay=money(copay), deductible=money(deductible), coinsurance=money(coinsurance),
                        patient=money(patient), payer=money(allowed - patient))
-            row["carc"] += [code for code, amount in (("PR-3", copay), ("PR-1", deductible), ("PR-2", coinsurance)) if amount > 0]
+            if klass == "Self-pay":
+                row["carc"].append("SELF")
+            else:
+                row["carc"] += [code for code, amount in (("PR-3", copay), ("PR-1", deductible), ("PR-2", coinsurance)) if amount > 0]
         for key in totals:
             totals[key] += row[key]
         out_lines.append(row)
@@ -455,7 +458,7 @@ def refresh_account(account: dict[str, Any], today: date | None = None) -> dict[
     status = str(row.get("Claim_Status") or "")
     if status in {"Ready to submit", "Draft", ""}:
         bucket, days = "Not yet billed", 0  # the claim has not left the building
-    elif status not in {"Paid", "Partially denied", "Denied"}:
+    elif status not in {"Paid", "Partially denied", "Denied", "Self-pay"}:
         bucket, days = "With payer", 0  # no patient statement before the payer adjudicates
     else:
         bucket, days = aging_bucket(balance, statement, due, today)
@@ -507,7 +510,7 @@ def new_account(
         "Patient_Paid_At_Discharge": money(collected_at_visit),
         "Patient_Payments": 0.0,
         "Financial_Assistance": 0.0,
-        "Claim_Status": "Ready to submit",
+        "Claim_Status": "Self-pay" if benefits.get("payer_class") == "Self-pay" else "Ready to submit",
         "Denial_Reasons": "",
         "Insurance_Adjudication_Date": "",
         "Statement_Date": "",
@@ -516,6 +519,12 @@ def new_account(
         "Guarantor_Relationship": benefits.get("relationship") or "Self",
         "Source": "NuuCare RCM",
     }
+    if row["Claim_Status"] == "Self-pay" and totals["patient"] - money(collected_at_visit) > 0.004:
+        # No payer to bill: the first statement goes to the patient right away.
+        terms = statement_policy()
+        statement = service_date + timedelta(days=terms["first_statement_delay_days"])
+        row["Statement_Date"] = statement.isoformat()
+        row["Payment_Due_Date"] = (statement + timedelta(days=terms["terms_days"])).isoformat()
     return refresh_account(row)
 
 

@@ -780,11 +780,7 @@ def show_billing():
                     "green" if record.get("bill_generated_at") else "amber",
                 ),
             )
-            dx_codes = [
-                str(item.get("ICD-10 Code"))
-                for item in (record.get("code_results") or {}).get("icd10", [])
-                if isinstance(item, dict) and item.get("ICD-10 Code")
-            ]
+            # Only the coder-accepted diagnoses (the same list the claim carries).
             render_tiles(
                 [
                     ("Gross", f"${bill_total:,.2f}"),
@@ -792,7 +788,7 @@ def show_billing():
                     ("Held lines", len(held)),
                     ("Held value", f"${held_value:,.2f}"),
                     ("Unpriced", len(unpriced)),
-                    ("Diagnosis codes", ", ".join(dx_codes[:3]) or "—"),
+                    ("Accepted diagnoses", ", ".join(dx_codes[:4]) or "None accepted yet"),
                 ]
             )
             if bill_rows:

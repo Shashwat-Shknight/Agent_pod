@@ -63,3 +63,14 @@ def test_orders_reconcile_from_the_ehr_system_of_record():
     assert by_id["ORD30000003"]["test_key"] == "ecg" and by_id["ORD30000003"]["status"] == "Performed"
     assert "ORD39999999" not in by_id
     assert not orders_service.reconcile_from_chart(record, chart)  # idempotent
+
+
+def test_self_pay_account_is_statemented_to_the_patient_not_submitted():
+    benefits = rcm.plan_benefits({}, date(2026, 11, 29))
+    adjudication = rcm.adjudicate([rcm.ClaimLine("99213", "Visit", 315.0, ("I10",))], benefits)
+    assert adjudication["lines"][0]["carc"] == ["DISC", "SELF"]
+    account = rcm.new_account(patient_id="P1", mrn="MRN1", encounter_id="ENC700100009", patient_name="A B",
+                              service_date=date(2026, 11, 29), benefits=benefits, adjudication=adjudication, guarantor="A B")
+    assert account["Claim_Status"] == "Self-pay" and account["Statement_Date"] == "2026-12-01"
+    assert account["Payment_Due_Date"] == "2026-12-31" and account["Aging_Bucket"] in {"Current", "1-30"}
+    assert account["Recommended_Action"] != "Submit claim to payer"
