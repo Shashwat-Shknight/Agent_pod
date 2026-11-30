@@ -11,14 +11,14 @@ from frontend.chargemaster import CHARGE_SHEET_PATH, PROJECT_ROOT, charge_sheet_
 from frontend.ui.components import badge, card_title, render_tiles
 
 OLD_SHEET_PATH = PROJECT_ROOT / "Hospital_IPD_OPD_Charges_Athena_Care_Gap.xlsx"
-CDM_COLUMNS = ["Charge Code", "Charge Description", "Department", "Revenue Code", "CPT/HCPCS", "Setting",
+CDM_COLUMNS = ["Charge Code", "Charge Description", "Department", "Revenue Code", "CPT/HCPCS", "Unit Basis", "Setting",
                "2025 Gross Charge", "2026 Gross Charge", "Change (%)", "2026 Discounted Cash Price",
-               "2026 Payer Min", "2026 Payer Max", "Prior Auth Flag"]
+               "2026 Payer Min", "2026 Payer Max", "Prior Auth Flag", "Status", "Line Origin"]
 
 
 @lru_cache(maxsize=2)
 def _workbook(mtime: float) -> dict[str, pd.DataFrame]:
-    sheets = pd.read_excel(CHARGE_SHEET_PATH, sheet_name=None, keep_default_na=False)
+    sheets = pd.read_excel(CHARGE_SHEET_PATH, sheet_name=None)  # empty cells stay blank (NaN), numbers stay numeric
     return {name: frame for name, frame in sheets.items()}
 
 
@@ -41,24 +41,27 @@ def render_charge_sheet(key: str = "charge_sheet"):
             st.info("The 2026 charge sheet has not been built yet. Run: python -m app.scripts.build_charge_sheet_2026")
             return
         cdm = sheets.get("CDM 2026", pd.DataFrame())
-        old_total = pd.to_numeric(cdm.get("2025 Gross Charge"), errors="coerce").fillna(0).sum()
-        new_total = pd.to_numeric(cdm.get("2026 Gross Charge"), errors="coerce").fillna(0).sum()
+        old_prices = pd.to_numeric(cdm.get("2025 Gross Charge"), errors="coerce")
+        new_prices = pd.to_numeric(cdm.get("2026 Gross Charge"), errors="coerce").fillna(0)
+        carried = old_prices.notna()
+        old_total, carried_new_total = old_prices[carried].sum(), new_prices[carried].sum()
         render_tiles([
-            ("Items", len(cdm)),
+            ("Chargeable items", f"{len(cdm):,}"),
             ("Departments", cdm["Department"].nunique() if "Department" in cdm else 0),
-            ("2025 total (1 unit each)", f"${old_total:,.0f}"),
-            ("2026 total (1 unit each)", f"${new_total:,.0f}"),
-            ("Change", f"{(new_total / old_total - 1):+.2%}" if old_total else "—"),
+            ("Carried over / added", f"{int(carried.sum())} / {int((~carried).sum())}"),
+            ("Price change, carried items", f"{(carried_new_total / old_total - 1):+.2%}" if old_total else "—"),
+            ("2026 total (1 unit each)", f"${new_prices.sum():,.0f}"),
             ("Effective", str(cdm["Effective Date"].iloc[0]) if "Effective Date" in cdm and len(cdm) else "—"),
         ])
         search = st.text_input("Search code or description", key=f"{key}_search", placeholder="e.g. 99213, MRI, A1C")
-        new_tab, old_tab, compare_tab, payer_tab, log_tab = st.tabs(
-            ["2026 charge sheet (new)", "2025 chargemaster (old)", "Old vs new by department", "Payer rates 2026", "What changed"])
+        new_tab, old_tab, compare_tab, payer_tab, check_tab, log_tab = st.tabs(
+            ["2026 charge sheet (new)", "2025 chargemaster (old)", "Old vs new by department", "Payer rates 2026",
+             "Code validation", "What changed"])
 
         def filtered(frame):
             if not search.strip() or frame.empty:
                 return frame
-            text = frame.astype(str).agg(" ".join, axis=1).str.lower()
+            text = frame.fillna("").astype(str).agg(" ".join, axis=1).str.lower()
             return frame[text.str.contains(search.strip().lower(), regex=False)]
 
         with new_tab:
@@ -72,6 +75,12 @@ def render_charge_sheet(key: str = "charge_sheet"):
             payers = sorted(rates["Payer"].unique()) if "Payer" in rates else []
             chosen = st.selectbox("Payer", payers, key=f"{key}_payer") if payers else None
             st.dataframe(filtered(rates[rates["Payer"] == chosen] if chosen else rates), hide_index=True, width="stretch")
+        with check_tab:
+            checks = sheets.get("Code Validation", pd.DataFrame())
+            if not checks.empty:
+                summary = checks["Check"].astype(str).str.split(";").str[0].value_counts()
+                st.caption(" · ".join(f"{label}: {count}" for label, count in summary.items()))
+            st.dataframe(filtered(checks), hide_index=True, width="stretch")
         with log_tab:
             st.dataframe(sheets.get("Change Log", pd.DataFrame()), hide_index=True, width="stretch")
             readme = sheets.get("README", pd.DataFrame())
