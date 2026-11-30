@@ -63,6 +63,7 @@ PAGE_MODULES = {
     "billing": "RCM Workspace",
     "claim_generation": "RCM Workspace",
     "rcm_ar": "RCM Workspace",
+    "rcm_batch": "RCM Workspace",
     "prior_auth": "RCM Workspace",
     "ipd_billing": "IPD Billing",
     "admin_dashboard": "Admin Dashboard",

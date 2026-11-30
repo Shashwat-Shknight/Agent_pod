@@ -1,0 +1,67 @@
+{
+ "pack": "coding_rules",
+ "version": "2026.1",
+ "effective": "2025-10-01",
+ "owner": "Coding Compliance",
+ "sources": [
+  "ICD-10-CM Official Guidelines for Coding and Reporting FY2026, Section I.C.9.a (hypertension with heart disease / chronic kidney disease: causal relationship presumed unless documented as unrelated)",
+  "ICD-10-CM Official Guidelines FY2026, Section I.C.4.a (diabetes combination codes; 'with' presumes the link unless documented otherwise)",
+  "ICD-10-CM Official Guidelines FY2026, Section I.B.9 (multiple coding for a single condition / combination codes)"
+ ],
+ "_note": "Applied in order. A rule fires when every 'when_all' group has a code on the claim (prefix* or alternatives a|b). The 'replace' codes are removed and 'add' is inserted; 'keep' codes stay because the guideline says 'use additional code'. Codes listed in 'drop_unspecified' are removed when a more specific code from the same family is present.",
+ "combinations": [
+  {
+   "id": "htn_heart_ckd5_hf",
+   "when_all": ["I10|I11.9|I12.9|I12.0", "I50*", "N18.5|N18.6"],
+   "replace": ["I10", "I11.9", "I12.9", "I12.0", "I13.0", "I11.0"],
+   "add": {"code": "I13.2", "description": "Hypertensive heart and chronic kidney disease with heart failure and with stage 5 chronic kidney disease, or end stage renal disease"},
+   "keep_note": "Use additional codes for the heart failure (I50.-) and the CKD stage (N18.5/N18.6).",
+   "guideline": "I.C.9.a.3"
+  },
+  {
+   "id": "htn_heart_ckd_hf",
+   "when_all": ["I10|I11.9|I12.9", "I50*", "N18*"],
+   "replace": ["I10", "I11.9", "I12.9", "I11.0"],
+   "add": {"code": "I13.0", "description": "Hypertensive heart and chronic kidney disease with heart failure and stage 1 through stage 4 chronic kidney disease, or unspecified chronic kidney disease"},
+   "keep_note": "Use additional codes for the heart failure (I50.-) and the CKD stage (N18.1-N18.4, N18.9).",
+   "guideline": "I.C.9.a.3"
+  },
+  {
+   "id": "htn_ckd5",
+   "when_all": ["I10|I12.9", "N18.5|N18.6"],
+   "replace": ["I10", "I12.9"],
+   "add": {"code": "I12.0", "description": "Hypertensive chronic kidney disease with stage 5 chronic kidney disease or end stage renal disease"},
+   "keep_note": "Use an additional code for the CKD stage (N18.5/N18.6).",
+   "guideline": "I.C.9.a.2"
+  },
+  {
+   "id": "htn_ckd",
+   "when_all": ["I10", "N18*"],
+   "replace": ["I10"],
+   "add": {"code": "I12.9", "description": "Hypertensive chronic kidney disease with stage 1 through stage 4 chronic kidney disease, or unspecified chronic kidney disease"},
+   "keep_note": "Use an additional code for the CKD stage (N18.1-N18.4, N18.9).",
+   "guideline": "I.C.9.a.2"
+  },
+  {
+   "id": "htn_hf",
+   "when_all": ["I10", "I50*"],
+   "replace": ["I10"],
+   "add": {"code": "I11.0", "description": "Hypertensive heart disease with heart failure"},
+   "keep_note": "Use an additional code for the type of heart failure (I50.-).",
+   "guideline": "I.C.9.a.1"
+  },
+  {
+   "id": "t2dm_ckd",
+   "when_all": ["E11.9|E11.65", "N18*"],
+   "replace": ["E11.9"],
+   "add": {"code": "E11.22", "description": "Type 2 diabetes mellitus with diabetic chronic kidney disease"},
+   "keep_note": "Use an additional code for the CKD stage (N18.-). E11.65 stays when hyperglycemia is documented.",
+   "guideline": "I.C.4.a"
+  }
+ ],
+ "drop_unspecified": [
+  {"code": "E11.9", "when_any": "E11.0*|E11.1*|E11.2*|E11.3*|E11.4*|E11.5*|E11.6*", "reason": "E11.9 (without complications) cannot be reported with a type 2 diabetes complication code"},
+  {"code": "N18.9", "when_any": "N18.1|N18.2|N18.3*|N18.4|N18.5|N18.6", "reason": "Unspecified CKD is replaced by the documented stage"},
+  {"code": "I50.9", "when_any": "I50.1|I50.2*|I50.3*|I50.4*|I50.8*", "reason": "Unspecified heart failure is replaced by the documented type"}
+ ]
+}

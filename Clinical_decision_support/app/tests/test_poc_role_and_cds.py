@@ -95,10 +95,12 @@ def test_validation_failures_and_unpriced_codes_travel_to_rcm_as_exceptions():
 def test_cds_evidence_is_retrieved_per_problem(monkeypatch):
     import app.rag.retriever as retriever
 
-    def fake_chunks(query, results=2):
+    def fake_chunks(query, results=2, sources=None, title=None):
+        if sources and "knowledge_base_harrison.docx" not in sources:
+            return []
         return [{"text": f"passage about {query}", "metadata": {"source": "knowledge_base_harrison.docx", "chunk": len(query)}}]
 
     monkeypatch.setattr(retriever, "retrieve_chunks", fake_chunks)
     context = grounded_guideline_context(EncounterContext(assessment="1) Hypertension 2) Gout"))
-    assert context.count("Source: Harrison's Principles of Internal Medicine") == 2
+    assert context.count("Harrison's Principles of Internal Medicine") == 2 and "Source: [P1]" in context and "[P2]" in context
     assert "Topic: Hypertension" in context and "Topic: Gout" in context

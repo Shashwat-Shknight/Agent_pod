@@ -19,6 +19,7 @@ class EncounterContext(BaseModel):
     objective: str = ""
     assessment: str = ""
     plan: str = ""
+    patient_history: str = ""  # longitudinal facts from the EHR (problems, meds, trends); never inferred
 
     def as_patient_summary(self) -> str:
         return (

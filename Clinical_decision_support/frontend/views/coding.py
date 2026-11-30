@@ -8,6 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from frontend import diagnostics as dx
+from frontend import coding_rules
 from frontend import hcc
 from frontend import ocr_service as ocr
 from frontend.clinical_text import best_excerpt
@@ -40,6 +41,7 @@ from frontend.ui.components import (
 from frontend.ui.data import record_chart
 from frontend.ui.shell import render_page
 from frontend.ui.state import can, can_open, current_user, log_action, open_billing, open_record, save_db, save_record
+from frontend.views.history_panel import history_for, render_recapture_card
 from frontend.views.ocr_widgets import render_superbill_import
 
 
@@ -627,6 +629,16 @@ def show_codes():
             " · Every status transition is retained in the encounter audit log.</div>",
             unsafe_allow_html=True,
         )
+    chart = record_chart(record)
+    if chart:
+        coded = [row["code"] for row in rows if row.get("type") == "ICD-10-CM" and row["status"] != "Rejected"]
+        render_recapture_card(history_for(chart, record), coded)
+    combination_notes = coding_rules.explain(code_results.get("icd10") or [])
+    if combination_notes:
+        with st.container(border=True):
+            card_title("Combination codes applied", "ICD-10-CM Official Guidelines: co-existing conditions use one combination code")
+            for note in combination_notes:
+                st.caption("• " + note)
     _render_order_codes(record)
     post_summary = render_validation_card(
         "Post-coding validation", "Code-set integrity and claim scrub — is this ready to bill?", post_checks, "post"

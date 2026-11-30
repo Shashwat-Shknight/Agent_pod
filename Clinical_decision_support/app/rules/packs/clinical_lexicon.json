@@ -1,6 +1,6 @@
 {
  "pack": "clinical_lexicon",
- "version": "2026.1",
+ "version": "2026.3",
  "effective": "2026-01-01",
  "owner": "Clinical Informatics",
  "sources": [
@@ -46,7 +46,52 @@
   "injections": "Injection",
   "hyperlipidemia": "Hyperlipidemia",
   "lipid panel": "Lipid Panel",
-  "basic metabolic panel": "Basic Metabolic Panel"
+  "basic metabolic panel": "Basic Metabolic Panel",
+  "chronic kidney disease": "Chronic Kidney Disease",
+  "kidney disease": "Chronic Kidney Disease",
+  "ckd": "Chronic Kidney Disease",
+  "end stage renal": "Chronic Kidney Disease",
+  "end-stage renal": "Chronic Kidney Disease",
+  "esrd": "Chronic Kidney Disease",
+  "heart failure": "Heart Failure",
+  "chf": "Heart Failure",
+  "hfref": "Heart Failure",
+  "hfpef": "Heart Failure",
+  "atrial fibrillation": "Atrial Fibrillation",
+  "afib": "Atrial Fibrillation",
+  "a-fib": "Atrial Fibrillation",
+  "copd": "COPD",
+  "emphysema": "COPD",
+  "chronic obstructive": "COPD",
+  "hypothyroid": "Hypothyroidism",
+  "underactive thyroid": "Hypothyroidism",
+  "gerd": "GERD",
+  "acid reflux": "GERD",
+  "reflux disease": "GERD",
+  "gout": "Gout",
+  "osteoporosis": "Osteoporosis",
+  "anemia": "Anemia",
+  "anaemia": "Anemia",
+  "migraine": "Migraine",
+  "low back pain": "Low Back Pain",
+  "lower back pain": "Low Back Pain",
+  "back pain": "Low Back Pain",
+  "sleep apnea": "Obstructive Sleep Apnea",
+  "sleep apnoea": "Obstructive Sleep Apnea",
+  "urinary tract infection": "Urinary Tract Infection",
+  "bladder infection": "Urinary Tract Infection",
+  "pneumonia": "Pneumonia",
+  "enlarged prostate": "Benign Prostatic Hyperplasia",
+  "benign prostatic": "Benign Prostatic Hyperplasia",
+  "bph": "Benign Prostatic Hyperplasia",
+  "coronary artery disease": "Coronary Artery Disease",
+  "coronary disease": "Coronary Artery Disease",
+  "neuropathy": "Peripheral Neuropathy",
+  "vitamin d deficiency": "Vitamin D Deficiency",
+  "low vitamin d": "Vitamin D Deficiency",
+  "prediabetes": "Prediabetes",
+  "pre-diabetes": "Prediabetes",
+  "prediabetic": "Prediabetes"
  },
  "manual_insight_options": [
   "None",
@@ -73,10 +118,47 @@
   "CT Scan",
   "MRI",
   "Ultrasound",
-  "Blood Glucose Test"
+  "Blood Glucose Test",
+  "Chronic Kidney Disease",
+  "Heart Failure",
+  "Atrial Fibrillation",
+  "COPD",
+  "Hypothyroidism",
+  "GERD",
+  "Gout",
+  "Osteoporosis",
+  "Anemia",
+  "Migraine",
+  "Low Back Pain",
+  "Obstructive Sleep Apnea",
+  "Urinary Tract Infection",
+  "Pneumonia",
+  "Benign Prostatic Hyperplasia",
+  "Coronary Artery Disease",
+  "Vitamin D Deficiency",
+  "Prediabetes"
  ],
  "coding_terms": {
-  "Hyperlipidemia": "Hyperlipidemia, unspecified"
+  "Hyperlipidemia": "Hyperlipidemia, unspecified",
+  "Hypertension": "Essential (primary) hypertension",
+  "Chronic Kidney Disease": "Chronic kidney disease, unspecified",
+  "Heart Failure": "Heart failure, unspecified",
+  "Atrial Fibrillation": "Unspecified atrial fibrillation",
+  "COPD": "Chronic obstructive pulmonary disease, unspecified",
+  "Hypothyroidism": "Hypothyroidism, unspecified",
+  "GERD": "Gastro-esophageal reflux disease without esophagitis",
+  "Gout": "Gout, unspecified",
+  "Osteoporosis": "Age-related osteoporosis without current pathological fracture",
+  "Anemia": "Anemia, unspecified",
+  "Migraine": "Migraine, unspecified, not intractable, without status migrainosus",
+  "Low Back Pain": "Low back pain, unspecified",
+  "Obstructive Sleep Apnea": "Obstructive sleep apnea (adult) (pediatric)",
+  "Urinary Tract Infection": "Urinary tract infection, site not specified",
+  "Pneumonia": "Pneumonia, unspecified organism",
+  "Benign Prostatic Hyperplasia": "Benign prostatic hyperplasia without lower urinary tract symptoms",
+  "Coronary Artery Disease": "Atherosclerotic heart disease of native coronary artery without angina pectoris",
+  "Peripheral Neuropathy": "Polyneuropathy, unspecified",
+  "Vitamin D Deficiency": "Vitamin D deficiency, unspecified"
  },
  "cds_query_expansions": [
   {
@@ -107,5 +189,171 @@
    "pattern": "anemia",
    "query": "anemia evaluation treatment"
   }
- ]
+ ],
+ "allergy_cross_reactivity": {
+  "_note": "Allergen -> agents. 'avoid': same class or high cross-reactivity (CDS withholds the suggestion, review screen shows red). 'caution': related class with low cross-reactivity (CDS keeps it with an allergy alert, review screen shows amber).",
+  "aliases": {
+   "sulfonamide": "sulfa",
+   "sulpha": "sulfa",
+   "pcn": "penicillin",
+   "nsaids": "nsaid",
+   "ace inhibitors": "ace inhibitor",
+   "acei": "ace inhibitor",
+   "cephalosporins": "cephalosporin",
+   "opioid": "codeine",
+   "statins": "statin"
+  },
+  "penicillin": {
+   "avoid": [
+    "penicillin",
+    "amoxicillin",
+    "ampicillin",
+    "augmentin",
+    "amoxicillin-clavulanate",
+    "piperacillin",
+    "nafcillin",
+    "dicloxacillin",
+    "oxacillin"
+   ],
+   "caution": [
+    "cephalexin",
+    "cefazolin",
+    "cefuroxime",
+    "ceftriaxone",
+    "cefdinir",
+    "cephalosporin",
+    "meropenem",
+    "carbapenem"
+   ],
+   "caution_note": "Cephalosporins and carbapenems share the beta-lactam ring; cross-reactivity is low (about 1-2%) but verify the reaction history."
+  },
+  "sulfa": {
+   "avoid": [
+    "sulfamethoxazole",
+    "trimethoprim-sulfamethoxazole",
+    "bactrim",
+    "septra",
+    "sulfadiazine",
+    "sulfasalazine",
+    "sulfonamide antibiotic"
+   ],
+   "caution": [
+    "hydrochlorothiazide",
+    "chlorthalidone",
+    "thiazide",
+    "indapamide",
+    "furosemide",
+    "bumetanide",
+    "torsemide",
+    "glipizide",
+    "glyburide",
+    "glimepiride",
+    "sulfonylurea",
+    "celecoxib",
+    "acetazolamide"
+   ],
+   "caution_note": "Thiazide and loop diuretics, sulfonylureas and celecoxib are non-antibiotic sulfonamides; cross-reactivity with a sulfa-antibiotic allergy is uncommon but possible. Verify the reaction history before prescribing."
+  },
+  "cephalosporin": {
+   "avoid": [
+    "cephalexin",
+    "cefazolin",
+    "cefuroxime",
+    "ceftriaxone",
+    "cefdinir",
+    "cefepime",
+    "cephalosporin"
+   ],
+   "caution": [
+    "penicillin",
+    "amoxicillin",
+    "ampicillin"
+   ],
+   "caution_note": "Penicillins share the beta-lactam ring with cephalosporins; cross-reactivity is low but possible."
+  },
+  "nsaid": {
+   "avoid": [
+    "ibuprofen",
+    "naproxen",
+    "diclofenac",
+    "ketorolac",
+    "meloxicam",
+    "aspirin",
+    "nsaid"
+   ],
+   "caution": [
+    "celecoxib"
+   ],
+   "caution_note": "COX-2 selective agents are usually tolerated in NSAID hypersensitivity but need caution."
+  },
+  "aspirin": {
+   "avoid": [
+    "aspirin"
+   ],
+   "caution": [
+    "ibuprofen",
+    "naproxen",
+    "diclofenac",
+    "ketorolac",
+    "meloxicam",
+    "nsaid"
+   ],
+   "caution_note": "Aspirin-exacerbated respiratory disease cross-reacts with other COX-1 inhibiting NSAIDs."
+  },
+  "codeine": {
+   "avoid": [
+    "codeine"
+   ],
+   "caution": [
+    "morphine",
+    "hydrocodone",
+    "oxycodone",
+    "tramadol"
+   ],
+   "caution_note": "Many opioid reactions are pseudo-allergic (histamine release); verify the reaction before using another opioid."
+  },
+  "morphine": {
+   "avoid": [
+    "morphine"
+   ],
+   "caution": [
+    "codeine",
+    "hydromorphone",
+    "oxycodone",
+    "hydrocodone"
+   ],
+   "caution_note": "Phenanthrene opioids are structurally related to morphine."
+  },
+  "ace inhibitor": {
+   "avoid": [
+    "lisinopril",
+    "enalapril",
+    "ramipril",
+    "benazepril",
+    "captopril",
+    "quinapril",
+    "ace inhibitor"
+   ],
+   "caution": [
+    "losartan",
+    "valsartan",
+    "irbesartan",
+    "olmesartan",
+    "sacubitril"
+   ],
+   "caution_note": "After ACE-inhibitor angioedema, ARBs and sacubitril carry a small risk of recurrence."
+  },
+  "statin": {
+   "avoid": [
+    "atorvastatin",
+    "rosuvastatin",
+    "simvastatin",
+    "pravastatin",
+    "lovastatin",
+    "statin"
+   ],
+   "caution": [],
+   "caution_note": ""
+  }
+ }
 }

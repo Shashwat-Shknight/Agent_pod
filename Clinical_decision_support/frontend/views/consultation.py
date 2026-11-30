@@ -15,7 +15,9 @@ from frontend.clinical_text import parse_transcript_entries
 from frontend.ehr_chart import active_drug_allergies, age_from_dob, primary_coverage
 from frontend.settings import ANALYSIS_VERSION
 from frontend.ui.components import badge, card_title, page_header, render_banner, render_stepper, render_summary
+from frontend import patient_history
 from frontend.ui.data import backend_error_message, fetch_ehr_patients, fetch_patient_chart, refresh_ehr_cache
+from frontend.views.history_panel import history_for, render_history_card
 from frontend.ui.shell import render_page
 from frontend.ui.state import ACCESS, can, current_user, go_to, open_record, persist_access, save_db, start_new_consultation
 from frontend.views.ocr_widgets import render_insurance_card_ocr
@@ -190,6 +192,8 @@ def _consult_step_patient():
                 unsafe_allow_html=True,
             )
             render_insurance_card_ocr(selected_ehr_patient_id, str(selected_ehr_patient.get("Legal_Name") or ""), chart)
+            with st.expander("Pre-visit summary · patient history", expanded=True):
+                render_history_card(history_for(chart), title="Pre-visit summary", subtitle="What changed since the last visit", compact=True)
         left, right = st.columns(2, gap="large")
         patient_name = left.text_input(
             "Full Name", value=default_name, key=f"consult_patient_name_{patient_widget_key}", placeholder="e.g. John Doe"
@@ -263,9 +267,20 @@ def _format_size(size):
     return f"{size} B"
 
 
+def _history_summary(ehr_patient_id):
+    """Longitudinal EHR facts sent to CDS (never inferred); empty when no EHR patient is linked."""
+    if not ehr_patient_id:
+        return ""
+    try:
+        return patient_history.summary_text(patient_history.build_history(fetch_patient_chart(ehr_patient_id)))
+    except Exception:  # noqa: BLE001 - history is context only; CDS still runs without it
+        return ""
+
+
 def _create_consultation_record():
     draft = st.session_state.consult_draft
-    encounter = st.session_state.scribe_result or {}
+    encounter = dict(st.session_state.scribe_result or {})
+    encounter["patient_history"] = _history_summary(draft.get("ehr_patient_id"))
     try:
         encounter = HealthcareApiClient().add_cds(encounter)
     except (RuntimeError, requests.exceptions.HTTPError) as error:
@@ -301,6 +316,8 @@ def _create_consultation_record():
         "ehr_encounter_type": draft.get("encounter_type", "Outpatient"),
         "dob": draft.get("dob", ""),
         "cds_requested": bool(encounter.get("recommendations")),
+        "cds_grounding": (encounter.get("metadata") or {}).get("grounding") or {},
+        "patient_history_summary": encounter.get("patient_history", ""),
         "analysis_version": ANALYSIS_VERSION,
     }
     try:

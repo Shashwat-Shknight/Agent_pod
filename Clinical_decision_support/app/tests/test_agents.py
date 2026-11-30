@@ -34,7 +34,8 @@ def test_cds_always_returns_recommendation_when_llm_is_empty(monkeypatch):
     )
 
     assert "Recommendation" in context.recommendations
-    assert "Mild cough." in context.recommendations
+    assert "No recommendation" in context.recommendations  # never generic advice without evidence
+    assert context.metadata["grounding"]["abstained"]
 
 
 def test_call_llm_uses_cpt_api_key_override(monkeypatch):

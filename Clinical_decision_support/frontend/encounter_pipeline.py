@@ -6,6 +6,8 @@ local matcher as fallback), and decides which CPT lines are billable and how the
 
 import math
 import re
+
+from frontend import coding_rules
 from pathlib import Path
 
 import pandas as pd
@@ -14,7 +16,7 @@ import streamlit as st
 
 from frontend.api_client import HealthcareApiClient
 from frontend.chargemaster import _configured_path as configured_chargemaster_path
-from frontend.chargemaster import build_cpt_bill_rows, supplemental_item
+from frontend.chargemaster import build_cpt_bill_rows, charge_sheet_item, supplemental_item
 from frontend.settings import PROJECT_ROOT
 
 try:
@@ -59,13 +61,19 @@ def __getattr__(name):
     raise AttributeError(name)
 
 
+def _keyword_pattern(keyword):
+    # Starts at a word boundary ("mri" must not match inside "primary"); prefixes such as "smok" still match "smoker".
+    return re.compile(r"(?<![a-z0-9])" + re.escape(keyword))
+
+
 def get_detected_insights(transcript_text):
     text = (transcript_text or "").lower()
     keyword_map = lexicon()["insight_keywords"]
     insights = list(
-        dict.fromkeys(value for keyword, value in keyword_map.items() if keyword in text and _has_affirmed_mention(text, keyword))
+        dict.fromkeys(value for keyword, value in keyword_map.items()
+                      if _keyword_pattern(keyword).search(text) and _has_affirmed_mention(text, keyword))
     )
-    return _specific_diabetes(insights, text)
+    return _specific_ckd(_specific_diabetes(insights, text), text)
 
 
 # A mention is negated when a cue sits in the few words before it, in the same clause
@@ -83,7 +91,7 @@ _SENTENCE_END = re.compile(r"[.!?\n]")
 
 def _has_affirmed_mention(text, keyword):
     """True when at least one mention of `keyword` is not negated within its clause."""
-    for match in re.finditer(re.escape(keyword), text):
+    for match in _keyword_pattern(keyword).finditer(text):
         sentence_end = _SENTENCE_END.search(text, match.end())
         if sentence_end and sentence_end.group() == "?" and sentence_end.start() - match.end() <= 60:
             continue  # a question ("Any chest pain?") is not a finding; the answer decides
@@ -107,11 +115,14 @@ _HYPERGLYCEMIA = re.compile(
 
 def _specific_diabetes(insights, text):
     """Replace the generic diabetes insight with the documented complication (E11.42 / E11.65 rather than E11.9)."""
+    if "Diabetes (Type 2)" in insights and "Prediabetes" in insights and not re.search(r"(?<!pre)(?<!pre-)diabet", text):
+        insights = [item for item in insights if item != "Diabetes (Type 2)"]  # "pre-diabetes" is not diabetes
     if "Diabetes (Type 2)" not in insights:
         return insights
     specific = []
     if re.search(r"\bneuropath", text):
         specific.append(DIABETES_WITH_NEUROPATHY)
+        insights = [item for item in insights if item != "Peripheral Neuropathy"]  # coded once, as the diabetic complication
     if _HYPERGLYCEMIA.search(text):
         specific.append(DIABETES_WITH_HYPERGLYCEMIA)
     if not specific:
@@ -120,17 +131,66 @@ def _specific_diabetes(insights, text):
     return insights[:position] + specific + insights[position + 1 :]
 
 
+CKD_STAGE_LABELS = {
+    "1": "Chronic kidney disease, stage 1",
+    "2": "Chronic kidney disease, stage 2 (mild)",
+    "3": "Chronic kidney disease, stage 3 unspecified",
+    "3a": "Chronic kidney disease, stage 3a",
+    "3b": "Chronic kidney disease, stage 3b",
+    "4": "Chronic kidney disease, stage 4 (severe)",
+    "5": "Chronic kidney disease, stage 5",
+    "esrd": "End stage renal disease",
+}
+_ROMAN = {"i": "1", "ii": "2", "iii": "3", "iiia": "3a", "iiib": "3b", "iv": "4", "v": "5"}
+_CKD_STAGE = re.compile(
+    r"(?:ckd|kidney disease)\W+(?:\w+\W+){0,3}?stage\s*(3a|3b|iiia|iiib|iv|v|iii|ii|i|[1-5])\b"
+    r"|stage\s*(3a|3b|iiia|iiib|iv|v|iii|ii|i|[1-5])\s+(?:ckd|chronic kidney|kidney disease)"
+)
+
+
+def _specific_ckd(insights, text):
+    """Replace generic CKD with the documented stage (N18.4 rather than N18.9); ESRD is N18.6."""
+    if "Chronic Kidney Disease" not in insights:
+        return insights
+    if re.search(r"\besrd\b|end[- ]stage renal", text):
+        stage = "esrd"
+    else:
+        match = _CKD_STAGE.search(text)
+        if not match:
+            return insights
+        raw = (match.group(1) or match.group(2)).lower()
+        stage = _ROMAN.get(raw, raw)
+    position = insights.index("Chronic Kidney Disease")
+    return insights[:position] + [CKD_STAGE_LABELS[stage]] + insights[position + 1 :]
+
+
+_ASSESSMENT = re.compile(r"(?is)\bassessment(?:\s*(?:and|&)\s*plan)?\s*:?\s*\n?(.*?)(?=\n\s*(?:plan|objective|subjective)\s*:|\Z)")
+
+
+def assessment_text(note):
+    """The Assessment section of the SOAP note - the clinician's diagnoses, the coder's primary source."""
+    match = _ASSESSMENT.search(note or "")
+    return match.group(1).strip() if match else ""
+
+
 # Insight labels shown to clinicians -> wording that matches the official ICD-10-CM description.
 def coding_term(item):
     return (lexicon().get("coding_terms") or {}).get(item, item)
 
 
 def get_record_insights(record):
+    """Codable concepts from the transcript, the note's Assessment (diagnoses the clinician documented) and manual picks."""
     transcript_insights = get_detected_insights(record.get("transcript", ""))
+    assessment_insights = get_detected_insights(assessment_text(record.get("summary", "")))
+    # A staged/specified diagnosis in the note supersedes the generic one from the conversation.
+    specific = set(assessment_insights) - set(transcript_insights)
+    if specific & set(CKD_STAGE_LABELS.values()):
+        transcript_insights = [item for item in transcript_insights if item != "Chronic Kidney Disease"]
     manual_insights = record.get("manual_insights", [])
     return list(
         dict.fromkeys(
-            transcript_insights + [item for item in manual_insights if item != "None"] + ["Established Patient Office Visit"]
+            transcript_insights + assessment_insights + [item for item in manual_insights if item != "None"]
+            + ["Established Patient Office Visit"]
         )
     )
 
@@ -254,11 +314,11 @@ def get_code_suggestions(insights, documentation=None):
             "Check the terms and code datasets loaded by code_matcher.py."
         )
 
-    return {"icd10": icd_results or [], "cpt": cpt_results or []}
+    return dedupe_code_results({"icd10": icd_results or [], "cpt": cpt_results or []})
 
 
 def dedupe_code_results(results):
-    """Keep the first suggestion per code; the same service can be found from two wordings."""
+    """One suggestion per code (the same service can be found from two wordings), then ICD-10-CM combination rules."""
     if not isinstance(results, dict):
         return results
     deduped = dict(results)
@@ -271,6 +331,7 @@ def dedupe_code_results(results):
             seen.add(code)
             kept.append(item)
         deduped[kind] = kept
+    deduped["icd10"] = coding_rules.apply_combinations(deduped.get("icd10") or [])
     return deduped
 
 
@@ -490,7 +551,8 @@ def build_estimated_hospital_bill(cpt_results, encounter_type):
             {
                 "CPT/HCPCS Code": code,
                 "Service Description": row.get("Procedure Description", "Not specified"),
-                "Department": departments.get(normalize_billing_code(code))
+                "Department": (charge_sheet_item(code, encounter_key) or {}).get("department")
+                or departments.get(normalize_billing_code(code))
                 or (supplemental_item(code) or {}).get("department")
                 or "Not specified",
                 "Quantity": quantity,

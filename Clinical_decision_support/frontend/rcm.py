@@ -96,6 +96,12 @@ def payer_class(coverage: dict[str, Any] | None) -> str:
     plan = str(coverage.get("Plan_Type") or "").strip().lower()
     if not name and not plan:
         return "Self-pay"
+    if "tricare" in name or plan == "tricare":
+        return "TRICARE"
+    if "workers" in name or plan in {"workers' compensation", "workers compensation", "workers comp"}:
+        return "Workers' Compensation"
+    if "supplement" in name or "medigap" in name or plan in {"medicare supplement", "medigap"}:
+        return "Medicare Supplement"
     if "medicaid" in name or plan == "medicaid":
         return "Medicaid"
     if "medicare" in name:
@@ -114,6 +120,12 @@ def contract_terms(coverage: dict[str, Any] | None, encounter_type: str = "OPD")
         self_pay = policy().get("self_pay") or {}
         return {"allowed_rate": round(1.0 - float(self_pay.get("uninsured_discount", 0.0)), 4), "by_cpt": {},
                 "label": self_pay.get("label") or "Self-pay (gross charges)"}
+    if name or klass in {"Medicare", "Medicaid"}:
+        from frontend.chargemaster import charge_sheet_payer_rates
+
+        sheet = charge_sheet_payer_rates(name, klass)
+        if sheet:
+            return sheet
     if name:
         from frontend.chargemaster import payer_contract_rates
 
@@ -204,8 +216,8 @@ def plan_benefits(
         copay = 0.0
     elif klass == "Medicaid":
         deductible, copay = 0.0, min(copay, float(limits.get("medicaid_nominal_outpatient_copay", 4.0)))
-    elif klass == "Self-pay":
-        deductible, copay = 0.0, 0.0
+    elif klass in {"Self-pay", "Workers' Compensation"}:
+        deductible, copay = 0.0, 0.0  # workers' comp: the employer's carrier pays; the injured worker owes nothing
     if accumulators:
         deductible_met = min(deductible, _number(accumulators.get("deductible_met")))
         oop_met = _number(accumulators.get("oop_met"))
@@ -288,7 +300,7 @@ def adjudicate(lines: list[ClaimLine], benefits: dict[str, Any], *, primary_dx: 
     inactive = benefits.get("eligibility_status") != "Active" and klass != "Self-pay"
     copay_taken = False
     out_lines, totals = [], dict.fromkeys(
-        ("charge", "allowed", "contractual", "denied", "copay", "deductible", "coinsurance", "patient", "payer"), 0.0
+        ("charge", "allowed", "contractual", "denied", "copay", "deductible", "coinsurance", "patient", "payer", "secondary"), 0.0
     )
     for line in lines:
         charge = money(line.charge)
@@ -296,7 +308,7 @@ def adjudicate(lines: list[ClaimLine], benefits: dict[str, Any], *, primary_dx: 
         row = {
             "code": line.code, "description": line.description, "kind": kind, "charge": charge, "allowed": 0.0,
             "contractual": 0.0, "denied": 0.0, "copay": 0.0, "deductible": 0.0, "coinsurance": 0.0,
-            "patient": 0.0, "payer": 0.0, "carc": [], "dx": list(line.dx), "auth_number": line.auth_number,
+            "patient": 0.0, "payer": 0.0, "secondary": 0.0, "carc": [], "dx": list(line.dx), "auth_number": line.auth_number,
         }
         if inactive:
             row.update(denied=charge, carc=["CO-27"])
@@ -354,6 +366,64 @@ def adjudicate(lines: list[ClaimLine], benefits: dict[str, Any], *, primary_dx: 
         "oop_remaining_after": None if oop_remaining is None else money(oop_remaining),
         "denied_lines": [row for row in out_lines if row["denied"]],
         "status": claim_status_from(out_lines),
+    }
+
+
+def secondary_rule(payer_klass: str) -> tuple[str, str]:
+    rules = policy().get("secondary_rules") or {}
+    rule = rules.get(payer_klass) or rules.get("default") or "traditional_cob"
+    return rule, (policy().get("secondary_rule_text") or {}).get(rule, "")
+
+
+def coordinate_benefits(adjudication: dict[str, Any], secondary: dict[str, Any] | None) -> dict[str, Any]:
+    """Coordination of benefits: the secondary payer adjudicates what the primary left to the patient.
+
+    Primary pays first (its 835), then the secondary pays per its COB rule (policy pack ``secondary_rules``);
+    the patient owes what remains. Denied lines stay denied (a CO denial is not the patient's to pay).
+    """
+    if not secondary or secondary.get("eligibility_status") != "Active" or secondary.get("payer_class") == "Self-pay":
+        return adjudication
+    klass = secondary.get("payer_class", "Commercial")
+    rule, rule_text = secondary_rule(klass)
+    coins = float(secondary.get("coinsurance") or 0.0)
+    remaining_deductible = float(secondary.get("remaining_deductible") or 0.0)
+    keep_copay = float(secondary.get("copay") or 0.0)
+    lines = []
+    for line in adjudication["lines"]:
+        row = dict(line)
+        share = float(row.get("patient") or 0.0)
+        pays = 0.0
+        if not row.get("denied") and share > 0:
+            if rule == "medicaid_last_resort":
+                pays = share - min(float(row.get("copay") or 0.0), keep_copay)
+            elif rule == "coinsurance_and_copay":
+                pays = float(row.get("coinsurance") or 0.0) + float(row.get("copay") or 0.0)
+            elif rule == "full_cost_share":
+                pays = share
+            else:
+                deductible = min(remaining_deductible, float(row.get("allowed") or 0.0))
+                remaining_deductible -= deductible
+                pays = (float(row.get("allowed") or 0.0) - deductible) * (1 - coins)
+        pays = money(max(0.0, min(pays, share)))
+        row["secondary"] = pays
+        row["patient"] = money(share - pays)
+        if pays > 0:
+            row["carc"] = list(row.get("carc") or []) + ["OA-23"]
+        lines.append(row)
+    totals = dict(adjudication["totals"])
+    totals["primary_patient"] = totals.get("patient", 0.0)
+    totals["secondary"] = money(sum(row["secondary"] for row in lines))
+    totals["patient"] = money(sum(row["patient"] for row in lines))
+    return {
+        **adjudication,
+        "lines": lines,
+        "totals": totals,
+        "denied_lines": [row for row in lines if row.get("denied")],
+        "secondary_payer": secondary.get("payer", ""),
+        "secondary_class": klass,
+        "secondary_member_id": secondary.get("member_id", ""),
+        "secondary_rule": rule,
+        "secondary_rule_text": rule_text,
     }
 
 
@@ -507,6 +577,9 @@ def new_account(
         "Patient_Responsibility": totals["patient"],
         "Payer_Expected_Payment": totals["payer"],
         "Payer_Paid": 0.0,
+        "Secondary_Payer": adjudication.get("secondary_payer") or "",
+        "Secondary_Expected_Payment": totals.get("secondary", 0.0),
+        "Secondary_Paid": 0.0,
         "Patient_Paid_At_Discharge": money(collected_at_visit),
         "Patient_Payments": 0.0,
         "Financial_Assistance": 0.0,
@@ -543,6 +616,9 @@ def post_remittance(account: dict[str, Any], adjudication: dict[str, Any], today
         "Patient_Responsibility": totals["patient"],
         "Payer_Expected_Payment": totals["payer"],
         "Payer_Paid": totals["payer"],
+        "Secondary_Payer": adjudication.get("secondary_payer") or "",
+        "Secondary_Expected_Payment": totals.get("secondary", 0.0),
+        "Secondary_Paid": totals.get("secondary", 0.0),
         "Claim_Status": adjudication["status"],
         "Denial_Reasons": ";".join(sorted({code for line in adjudication["denied_lines"] for code in line["carc"]})),
         "Insurance_Adjudication_Date": today.isoformat(),

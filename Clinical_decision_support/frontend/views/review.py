@@ -37,7 +37,9 @@ from frontend.ui.components import (
     render_summary,
     render_transcript,
 )
+from frontend import patient_history
 from frontend.ui.data import backend_error_message, record_chart
+from frontend.views.history_panel import history_for, render_history_card
 from frontend.ui.shell import render_page
 from frontend.ui.state import (
     ACCESS,
@@ -219,11 +221,39 @@ def _review_step_cds(record, is_approved, chart):
     sections = split_cds_sections(recommendation_text)
     items = recommendation_items(sections["Recommendation"])
     passages = guideline_passages(record.get("retrieved_guidelines"))
-    if passages:
+    grounding = record.get("cds_grounding") or {}
+    if grounding.get("abstained") and passages:
+        render_banner(
+            "Evidence guard: no recommendation was supported by the evidence",
+            f"{grounding.get('passages', len(passages))} passage(s) were retrieved but none supported a specific action, so CDS gave no advice.",
+            tone="warn",
+            icon="&#128737;",
+        )
+    elif grounding and passages:
+        withheld = int(grounding.get("withheld") or 0)
+        render_banner(
+            f"Evidence guard · {grounding.get('verified', 0)} verified recommendation(s)"
+            + (f" · {withheld} withheld" if withheld else ""),
+            "Every recommendation cites a passage under Evidence and was checked against it"
+            + (f"; {withheld} unsupported suggestion(s) were withheld (see Safety note)." if withheld else ".")
+            + (" Sources: " + ", ".join(grounding.get("sources") or []) if grounding.get("sources") else ""),
+            tone="warn" if withheld else "info",
+            icon="&#128737;",
+        )
+    elif passages:
         render_banner(
             f"Evidence quality guard active · {len(passages)} guideline passage(s) attached",
             "Recommendations were generated only from the retrieved knowledge-base passages listed under Evidence.",
             icon="&#128737;",
+        )
+    for alert in grounding.get("allergy_alerts") or []:
+        withheld_alert = alert.get("action") == "withheld"
+        render_banner(
+            f"Allergy guard · {alert.get('allergy')} allergy · {alert.get('agent')} "
+            + ("suggestion withheld" if withheld_alert else "verify before prescribing"),
+            alert.get("note") or "The suggestion names an agent related to a documented allergy.",
+            tone="danger" if withheld_alert else "warn",
+            icon="&#9888;",
         )
     else:
         render_banner(
@@ -246,7 +276,7 @@ def _review_step_cds(record, is_approved, chart):
                 if regenerate:
                     try:
                         with st.spinner("Generating CDS recommendations..."):
-                            regenerated = HealthcareApiClient().regenerate_cds(cds_payload(record))
+                            regenerated = HealthcareApiClient().regenerate_cds(cds_payload(record, chart))
                         recommendations = regenerated.get("recommendations")
                         if not recommendations or not str(recommendations).strip():
                             raise RuntimeError(
@@ -256,6 +286,7 @@ def _review_step_cds(record, is_approved, chart):
                             "retrieved_guidelines", record.get("retrieved_guidelines", "")
                         )
                         record["recommendations"] = recommendations
+                        record["cds_grounding"] = (regenerated.get("metadata") or {}).get("grounding") or {}
                         record["cds_requested"] = True
                         record["analysis_version"] = ANALYSIS_VERSION
                         record["cds_decisions"] = {}
@@ -302,6 +333,8 @@ def _review_step_cds(record, is_approved, chart):
                 )
         render_diagnostic_orders(record, chart, is_approved)
     with side_col:
+        if chart:
+            render_history_card(history_for(chart, record), subtitle="Problems, medicines and trends CDS used", compact=True)
         plan_text = f"{recommendation_text}\n{st.session_state.edit_summary}"
         with st.container(border=True):
             card_title("Medication Safety", "Deterministic checks over the EHR chart and plan")
@@ -525,13 +558,13 @@ def show_review_note():
         _review_step_soap(record, is_approved, can_edit=can_edit, can_sign=can("Clinical Review", "Approve"))
 
 
-def cds_payload(record):
-    """Encounter sent to CDS, with attached document text appended to the summary."""
+def cds_payload(record, chart=None):
+    """Encounter sent to CDS: attached document text appended to the summary, plus the EHR history (facts only)."""
+    payload = dict(record)
+    if chart:
+        payload["patient_history"] = patient_history.summary_text(history_for(chart, record))
     documents = record.get("documents") or []
-    if not documents:
-        return record
-    extra = "\n\n".join(f"[{doc.get('type', 'Document')}: {doc['name']}]\n{doc['text']}" for doc in documents)
-    return {
-        **record,
-        "patient_summary": f"{record.get('patient_summary') or record.get('summary', '')}\n\nAttached documents:\n{extra}",
-    }
+    if documents:
+        extra = "\n\n".join(f"[{doc.get('type', 'Document')}: {doc['name']}]\n{doc['text']}" for doc in documents)
+        payload["patient_summary"] = f"{record.get('patient_summary') or record.get('summary', '')}\n\nAttached documents:\n{extra}"
+    return payload

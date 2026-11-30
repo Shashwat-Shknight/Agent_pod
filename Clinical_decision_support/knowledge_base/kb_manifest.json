@@ -1,0 +1,24 @@
+{
+  "version": "2026.11.30",
+  "built": "2026-11-30",
+  "sources": {
+    "harrison": {
+      "file": "knowledge_base_harrison.docx",
+      "license": "Licensed reference (internal demo)"
+    },
+    "medlineplus": {
+      "topics": 34,
+      "passages": 143,
+      "missing": [],
+      "license": "Public domain (U.S. Government work)",
+      "url": "https://medlineplus.gov/"
+    },
+    "fda_labels": {
+      "topics": 38,
+      "passages": 749,
+      "missing": [],
+      "license": "Public domain (U.S. Government work)",
+      "url": "https://open.fda.gov/apis/drug/label/"
+    }
+  }
+}

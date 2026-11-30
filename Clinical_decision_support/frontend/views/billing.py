@@ -42,6 +42,8 @@ from frontend.ui.data import (
     refresh_ehr_cache,
 )
 from frontend.ui.shell import render_page
+from frontend.views.charge_sheet import render_charge_sheet
+from frontend.views.history_panel import history_for, render_account_history
 from frontend.ui.state import can, current_user, go_to, log_action, open_record, save_record
 from frontend.views.coding import (
     VALIDATION_TONES,
@@ -389,7 +391,7 @@ def _cost_share_detail(line):
     return f"<br><small>{' + '.join(parts)}</small>" if parts else ""
 
 
-def _render_expected_reimbursement(record, benefits, expected, collect_key):
+def _render_expected_reimbursement(record, benefits, expected, collect_key, secondary=None):
     """What the payer should allow and pay, and what the patient owes - before the claim is sent."""
     with st.container(border=True):
         eligible = benefits["eligibility_status"] == "Active" or benefits["payer_class"] == "Self-pay"
@@ -402,6 +404,14 @@ def _render_expected_reimbursement(record, benefits, expected, collect_key):
             f"{benefits['eligibility_detail']} Benefits as a 270/271 check returns them; accumulators come from this "
             "member's processed claims. Amounts are estimates from synthetic contract terms."
         )
+        if secondary:
+            render_banner(
+                f"Secondary coverage: {secondary['payer']} · {secondary['plan_type'] or secondary['payer_class']}"
+                f" · eligibility {secondary['eligibility_status']}",
+                (expected or {}).get("secondary_rule_text") or "The secondary payer is billed after the primary 835 (coordination of benefits).",
+                tone="info" if secondary["eligibility_status"] == "Active" else "warn",
+                icon="&#128179;",
+            )
         render_tiles([
             ("Member ID", benefits["member_id"] or "—"),
             ("Office copay", _money(benefits["copay"])),
@@ -413,20 +423,23 @@ def _render_expected_reimbursement(record, benefits, expected, collect_key):
         if not expected:
             st.caption("Expected reimbursement appears once at least one priced line is billable.")
             return
+        has_secondary = bool(expected.get("secondary_payer"))
         render_html_table(
-            ["CPT", "Service", "Charge", "Allowed", "Contractual adj.", "Patient", "Payer expected", "Adjustment codes"],
+            ["CPT", "Service", "Dx pointers", "Charge", "Allowed", "Contractual adj.", "Primary payer"]
+            + (["Secondary payer"] if has_secondary else []) + ["Patient", "Adjustment codes"],
             [
                 [
                     f"<code>{escape(line['code'])}</code>",
                     escape(line["description"])
                     + (f"<br><small>Auth {escape(line['auth_number'])}</small>" if line.get("auth_number") else ""),
+                    escape(", ".join(line.get("dx") or [])) or "—",
                     _money(line["charge"]),
                     _money(line["allowed"]),
                     _money(line["contractual"] + line["denied"]),
-                    _money(line["patient"]) + _cost_share_detail(line),
                     _money(line["payer"]),
-                    _carc_badges(line["carc"]),
                 ]
+                + ([_money(line.get("secondary", 0.0))] if has_secondary else [])
+                + [_money(line["patient"]) + _cost_share_detail(line), _carc_badges(line["carc"])]
                 for line in expected["lines"]
             ],
             ["blocked" if line["denied"] else "" for line in expected["lines"]],
@@ -437,9 +450,10 @@ def _render_expected_reimbursement(record, benefits, expected, collect_key):
             ("Allowed", _money(totals["allowed"])),
             ("Contractual adjustment", _money(totals["contractual"])),
             ("Would deny", _money(totals["denied"])),
-            ("Patient responsibility", _money(totals["patient"])),
-            ("Payer expected", _money(totals["payer"])),
-        ])
+            ("Primary payer expected", _money(totals["payer"])),
+            ("Secondary payer expected" if has_secondary else "Patient responsibility",
+             _money(totals.get("secondary", 0.0)) if has_secondary else _money(totals["patient"])),
+        ] + ([("Patient responsibility", _money(totals["patient"]))] if has_secondary else []))
         if expected["denied_lines"]:
             reasons = sorted({code for line in expected["denied_lines"] for code in line["carc"]})
             render_banner(
@@ -514,7 +528,8 @@ def show_billing():
     order_lines = [row["order_line"] for row in guardrail if row.get("order_line")]
     lines_for_claim = rcm_service.claim_lines(priced_rows, order_lines, dx_codes)
     benefits = rcm_service.encounter_benefits(record, rcm_chart, _benefit_rows())
-    expected = rcm_service.adjudicate_lines(lines_for_claim, benefits, dx_codes) if lines_for_claim else None
+    secondary = rcm_service.encounter_secondary_benefits(record, rcm_chart)
+    expected = rcm_service.adjudicate_lines(lines_for_claim, benefits, dx_codes, secondary) if lines_for_claim else None
     collect_key = f"billing_collect_{record.get('id')}"
     if expected and expected["denied_lines"]:
         exceptions = exceptions + [
@@ -578,6 +593,8 @@ def show_billing():
             "mrn": record.get("mrn") or "",
             "coverage": {key: coverage.get(key) for key in (
                 "Payer_Name", "Plan_Type", "Member_ID", "Group_Number", "Relationship_to_Subscriber")},
+            "secondary_coverage": {"Payer_Name": secondary["payer"], "Plan_Type": secondary["plan_type"],
+                                   "Member_ID": secondary["member_id"], "Payer_Class": secondary["payer_class"]} if secondary else None,
             "expected": {"totals": expected["totals"], "status": expected["status"]} if expected else None,
         })
         st.session_state.estimated_hospital_bill = estimate
@@ -810,8 +827,12 @@ def show_billing():
                     icon="&#9888;",
                 )
             st.caption(BILLING_NOTICE)
-        _render_expected_reimbursement(record, benefits, expected, collect_key)
+        _render_expected_reimbursement(record, benefits, expected, collect_key, secondary)
+        if chart:
+            render_account_history(history_for(chart, record))
         _render_archived_bills(record)
+        with st.expander("Charge sheet · 2025 (old) vs 2026 (new)"):
+            render_charge_sheet("billing_sheet")
 
 
 def _render_archived_bills(record):

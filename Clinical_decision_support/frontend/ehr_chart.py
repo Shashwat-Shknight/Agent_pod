@@ -67,6 +67,12 @@ def primary_coverage(chart):
     return (primary or coverages or [{}])[0]
 
 
+def secondary_coverage(chart):
+    """The secondary plan (coordination of benefits), or {} when the patient has one plan."""
+    rows = [row for row in chart_rows(chart, "Insurance") if str(row.get("Priority", "")).lower() == "secondary"]
+    return rows[0] if rows else {}
+
+
 def active_drug_allergies(chart):
     return [
         row
@@ -117,15 +123,11 @@ def chart_context(chart):
     }
 
 
-ALLERGY_CROSS_REACTIVE = {
-    "penicillin": ("penicillin", "amoxicillin", "ampicillin", "augmentin", "piperacillin", "nafcillin", "dicloxacillin"),
-    "sulfa": ("sulfa", "sulfamethoxazole", "bactrim", "sulfasalazine"),
-    "cephalosporin": ("cephalexin", "cefuroxime", "ceftriaxone", "cefdinir", "cefazolin"),
-    "nsaid": ("ibuprofen", "naproxen", "diclofenac", "ketorolac", "aspirin"),
-    "aspirin": ("aspirin",),
-    "codeine": ("codeine",),
-    "morphine": ("morphine",),
-}
+def allergy_terms(substance):
+    """(avoid, caution, note) agents for an allergy, from the clinical_lexicon pack (allergy_cross_reactivity)."""
+    from app.agent.allergy_guard import agents_for
+
+    return agents_for(substance)
 
 
 def medication_safety_checks(chart, plan_text=""):
@@ -140,10 +142,15 @@ def medication_safety_checks(chart, plan_text=""):
     checks = []
     for allergy in active_drug_allergies(chart):
         substance = str(allergy.get("Substance") or "Drug").strip()
-        terms = ALLERGY_CROSS_REACTIVE.get(substance.lower(), (substance.lower(),))
-        hits = sorted({term for term in terms if term and (term in medication_text or term in plan_lower)})
+        avoid, caution, note = allergy_terms(substance)
+        mentioned = f"{medication_text} {plan_lower}"
+        hits = sorted({term for term in avoid if term and re.search(rf"\b{re.escape(term)}", mentioned)})
+        related = sorted({term for term in caution if term and re.search(rf"\b{re.escape(term)}", mentioned)})
         if hits:
             checks.append((f"{substance} allergy", "Attention", "red", "Related agent mentioned: " + ", ".join(hits)))
+        elif related:
+            checks.append((f"{substance} allergy", "Review", "amber", "Related class mentioned: " + ", ".join(related)
+                           + (f". {note}" if note else "")))
         else:
             checks.append((f"{substance} allergy", "Pass", "green", "No related agent in active meds or plan"))
     if "metformin" in medication_text:

@@ -123,6 +123,9 @@ def render_claim_lifecycle(record, encounter_id, selected_claims, claims):
             ("Allowed", f"${rcm._number(account.get('Allowed_Amount')):,.2f}"),
             ("Payer paid" if account.get("Insurance_Adjudication_Date") else "Payer expected",
              f"${rcm._number(account.get('Payer_Paid') or account.get('Payer_Expected_Payment')):,.2f}"),
+            ("Secondary paid" if account.get("Insurance_Adjudication_Date") else "Secondary expected",
+             f"${rcm._number(account.get('Secondary_Paid') or account.get('Secondary_Expected_Payment')):,.2f}"
+             + (f" · {account['Secondary_Payer']}" if account.get("Secondary_Payer") else "")),
             ("Patient responsibility", f"${rcm._number(account.get('Patient_Responsibility')):,.2f}"),
             ("Patient balance", f"${rcm._number(account.get('Delta_Patient_Balance')):,.2f}"),
             ("Aging", account.get("Aging_Bucket") or "—"),
@@ -146,9 +149,10 @@ def render_claim_lifecycle(record, encounter_id, selected_claims, claims):
                 st.markdown(f'<div class="nc-label" style="margin-top:.6rem">835 · {escape(claim["Claim ID"])} · '
                             f'{escape(remittance.get("Payer Claim Control Number", ""))}</div>', unsafe_allow_html=True)
                 render_html_table(
-                    ["CPT", "Charge", "Allowed", "Paid", "Patient", "Adjustment codes"],
+                    ["CPT", "Charge", "Allowed", "Primary paid", "Secondary paid", "Patient", "Adjustment codes"],
                     [[f"<code>{escape(line['code'])}</code>", f"${line['charge']:,.2f}", f"${line['allowed']:,.2f}",
-                      f"${line['payer']:,.2f}", f"${line['patient']:,.2f}", escape(", ".join(line["carc"]))]
+                      f"${line['payer']:,.2f}", f"${line.get('secondary', 0.0):,.2f}", f"${line['patient']:,.2f}",
+                      escape(", ".join(line["carc"]))]
                      for line in remittance["Lines"]],
                 )
         if account.get("Claim_Status") == "Self-pay":

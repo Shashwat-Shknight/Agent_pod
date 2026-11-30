@@ -1,6 +1,6 @@
 {
   "pack": "rcm_policy",
-  "version": "2026.1",
+  "version": "2026.3",
   "effective": "2026-01-01",
   "owner": "Revenue Integrity",
   "sources": [
@@ -54,6 +54,21 @@
     "Self-pay": {
       "allowed_rate": 1.0,
       "coinsurance": 1.0,
+      "oop_max": null
+    },
+    "TRICARE": {
+      "allowed_rate": 0.4,
+      "coinsurance": 0.2,
+      "oop_max": 3500.0
+    },
+    "Workers' Compensation": {
+      "allowed_rate": 0.55,
+      "coinsurance": 0.0,
+      "oop_max": 0.0
+    },
+    "Medicare Supplement": {
+      "allowed_rate": 0.38,
+      "coinsurance": 0.0,
       "oop_max": null
     }
   },
@@ -114,6 +129,21 @@
       "match": "humana",
       "allowed_rate": 0.47,
       "label": "Humana Medicare Advantage (synthetic)"
+    },
+    {
+      "match": "tricare",
+      "allowed_rate": 0.41,
+      "label": "TRICARE CHAMPUS Maximum Allowable Charge (synthetic)"
+    },
+    {
+      "match": "workers",
+      "allowed_rate": 0.55,
+      "label": "State workers' compensation fee schedule (synthetic)"
+    },
+    {
+      "match": "supplement",
+      "allowed_rate": 0.38,
+      "label": "Medigap pays on the Medicare-approved amount (synthetic)"
     }
   ],
   "statement_policy": {
@@ -188,10 +218,26 @@
     "CO-27": "Expenses incurred after coverage terminated",
     "CO-16": "Claim lacks information needed for adjudication",
     "DISC": "Uninsured self-pay discount (not a payer adjustment)",
-    "SELF": "Patient responsibility: no insurance on file"
+    "SELF": "Patient responsibility: no insurance on file",
+    "OA-23": "Impact of prior payer adjudication: amount paid by the secondary payer",
+    "CO-29": "Time limit for filing has expired",
+    "CO-18": "Exact duplicate claim/service"
   },
   "self_pay": {
     "uninsured_discount": 0.4,
     "label": "Uninsured self-pay discount 40% (synthetic; financial-assistance patients are capped at AGB under 501(r))"
+  },
+  "secondary_rules": {
+    "_note": "How a secondary payer pays after the primary 835 (coordination of benefits, NAIC model).",
+    "Medicaid": "medicaid_last_resort",
+    "Medicare Supplement": "coinsurance_and_copay",
+    "TRICARE": "full_cost_share",
+    "default": "traditional_cob"
+  },
+  "secondary_rule_text": {
+    "medicaid_last_resort": "Medicaid is the payer of last resort: it pays the remaining cost share; the patient keeps at most the Medicaid nominal copay.",
+    "coinsurance_and_copay": "Medigap Plan G: pays the Part B coinsurance and copays, not the Part B deductible.",
+    "full_cost_share": "TRICARE as secondary to other health insurance pays the patient's remaining cost share for covered services.",
+    "traditional_cob": "Traditional COB: the secondary pays the lesser of the patient's remaining share and what it would have paid as primary."
   }
 }

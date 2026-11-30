@@ -15,7 +15,7 @@ from typing import Any
 
 from frontend import rcm
 from frontend.api_client import HealthcareApiClient
-from frontend.ehr_chart import primary_coverage
+from frontend.ehr_chart import primary_coverage, secondary_coverage
 from frontend.orders_service import service_date
 from frontend.payer_gateway import get_gateway
 
@@ -61,6 +61,14 @@ def encounter_benefits(record: dict[str, Any], chart: dict[str, Any] | None,
     return get_gateway().eligibility(coverage, dos, prior_liability=prior, accumulators=accumulators)
 
 
+def encounter_secondary_benefits(record: dict[str, Any], chart: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Benefits of the secondary plan on the date of service (271), or None when there is no secondary."""
+    coverage = secondary_coverage(chart) if chart else {}
+    if not coverage.get("Payer_Name"):
+        return None
+    return get_gateway().eligibility(coverage, service_date(record))
+
+
 def claim_lines(priced_rows: list[dict[str, Any]], order_lines: list[dict[str, Any]], dx_codes: list[str]) -> list[dict[str, Any]]:
     """Serializable claim lines with diagnosis pointers and authorization numbers.
 
@@ -89,11 +97,14 @@ def claim_lines(priced_rows: list[dict[str, Any]], order_lines: list[dict[str, A
     return lines
 
 
-def adjudicate_lines(lines: list[dict[str, Any]], benefits: dict[str, Any], dx_codes: list[str]) -> dict[str, Any]:
+def adjudicate_lines(lines: list[dict[str, Any]], benefits: dict[str, Any], dx_codes: list[str],
+                     secondary: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Primary payer adjudication, then the secondary payer (coordination of benefits) when there is one."""
     claim = [rcm.ClaimLine(line["code"], line["description"], line["charge"], tuple(line.get("dx") or ()),
                            bool(line.get("auth_required")), str(line.get("auth_number") or ""), line.get("units") or 1.0)
              for line in lines]
-    return get_gateway().remittance(claim, benefits, primary_dx=dx_codes[0] if dx_codes else "")
+    primary = get_gateway().remittance(claim, benefits, primary_dx=dx_codes[0] if dx_codes else "")
+    return rcm.coordinate_benefits(primary, secondary) if secondary else primary
 
 
 def save_send_to_rcm(record: dict[str, Any], chart: dict[str, Any] | None, benefits: dict[str, Any],
@@ -214,7 +225,7 @@ def post_remittance(record: dict[str, Any], chart: dict[str, Any] | None, accoun
     dx_codes = diagnosis_codes(record)
     rows = benefit_rows(client)
     benefits = encounter_benefits(record, chart, rows)
-    adjudication = adjudicate_lines(lines, benefits, dx_codes)
+    adjudication = adjudicate_lines(lines, benefits, dx_codes, encounter_secondary_benefits(record, chart))
     posted = rcm.post_remittance(account, adjudication, today)
     save_account(posted, client)
     patient_id = str(account["Patient_ID"])
@@ -223,7 +234,8 @@ def post_remittance(record: dict[str, Any], chart: dict[str, Any] | None, accoun
     snapshot = rcm.benefits_row(benefits, patient_id=patient_id, mrn=str(account.get("MRN") or ""),
                                 encounter_id=encounter_id, guarantor=str(account.get("Guarantor") or ""), account=posted)
     snapshot["Deductible_Met_After"] = rcm.money(benefits["deductible_met"] + adjudication["totals"]["deductible"])
-    snapshot["OOP_Met_After"] = rcm.money(benefits["oop_met"] + adjudication["totals"]["patient"])
+    # The primary plan's accumulators move by the primary's cost share (before any secondary payment).
+    snapshot["OOP_Met_After"] = rcm.money(benefits["oop_met"] + adjudication["totals"].get("primary_patient", adjudication["totals"]["patient"]))
     client.upsert_patient_records(patient_id, "Payer_Plan_Benefits", [snapshot], "Benefit_Key")
 
     by_code = {line["code"]: line for line in adjudication["lines"]}
@@ -259,6 +271,8 @@ def post_remittance(record: dict[str, Any], chart: dict[str, Any] | None, accoun
                 "Allowed_USD": line["allowed"],
                 "Contractual_Adjustment_USD": rcm.money(line["contractual"] + line["denied"]),
                 "Payment_USD": line["payer"],
+                "Secondary_Payment_USD": line.get("secondary", 0.0),
+                "Secondary_Payer": adjudication.get("secondary_payer") or "",
                 "Patient_Balance_USD": line["patient"],
                 "Payer": coverage.get("Payer_Name") or "",
                 "Claim_Status": "Denied" if line["denied"] else "Paid",

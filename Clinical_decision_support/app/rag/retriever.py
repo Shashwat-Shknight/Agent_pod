@@ -13,6 +13,7 @@ from app.core.config import RETRIEVAL_RESULTS
 from app.core.config import VECTOR_DB_MATRIX
 from app.core.config import VECTOR_DB_VECTORIZER
 import threading
+from functools import lru_cache
 
 from app.rag.embeddings import get_embedding_model
 
@@ -22,14 +23,15 @@ _BUILD_LOCK = threading.Lock()
 def _ensure_index():
     """Build the knowledge-base index on first use (fresh clone): TF-IDF unless configured otherwise.
 
-    The source document (knowledge_base/*.docx) is in git; the index (chroma_db/) is a local artifact.
+    The sources (knowledge_base/*.docx and open_sources/*.jsonl) are in git; the index (chroma_db/) is a local
+    artifact rebuilt automatically when knowledge_base/kb_manifest.json gets a new version.
     """
-    with _BUILD_LOCK:
-        if KB_BACKEND_FILE.exists():
-            return
-        from app.scripts.build_kb import build_knowledge_base
+    from app.scripts.build_kb import build_knowledge_base, indexed_version, manifest_version
 
-        build_knowledge_base()
+    with _BUILD_LOCK:
+        if KB_BACKEND_FILE.exists() and indexed_version() == manifest_version():
+            return
+        build_knowledge_base()  # first use, or the knowledge sources changed (new manifest version)
 
 
 def _token_set(text):
@@ -48,11 +50,17 @@ def _deduplicate(chunks):
     return selected
 
 
-def retrieve_chunks(query, candidates=RETRIEVAL_CANDIDATES, results=RETRIEVAL_RESULTS):
+def _matches(metadata, sources, title):
+    return (not sources or metadata.get("source") in sources) and (not title or str(metadata.get("title", "")).lower() == title.lower())
+
+
+def retrieve_chunks(query, candidates=RETRIEVAL_CANDIDATES, results=RETRIEVAL_RESULTS, sources=None, title=None):
+    """Top passages for a query; `sources` limits to those metadata sources, `title` to one document (e.g. a drug label)."""
     _ensure_index()
+    sources = tuple(sources or ())
     backend = KB_BACKEND_FILE.read_text(encoding="utf-8").strip() if KB_BACKEND_FILE.exists() else "tfidf"
     if backend == "tfidf":
-        return _retrieve_tfidf(query, results)
+        return _retrieve_tfidf(query, results, sources, title)
     from app.rag.vector_store import get_collection
 
     collection = get_collection()
@@ -62,10 +70,13 @@ def retrieve_chunks(query, candidates=RETRIEVAL_CANDIDATES, results=RETRIEVAL_RE
     query_embedding = get_embedding_model().encode(
         [query], normalize_embeddings=True, convert_to_numpy=True
     )[0].tolist()
+    filters = ([{"source": {"$in": list(sources)}}] if sources else []) + ([{"title": {"$eq": title}}] if title else [])
+    where = filters[0] if len(filters) == 1 else ({"$and": filters} if filters else None)
     response = collection.query(
         query_embeddings=[query_embedding],
         n_results=max(candidates, results),
         include=["documents", "metadatas", "distances"],
+        **({"where": where} if where else {}),
     )
     documents = response.get("documents", [[]])[0]
     metadatas = response.get("metadatas", [[]])[0]
@@ -77,21 +88,26 @@ def retrieve_chunks(query, candidates=RETRIEVAL_CANDIDATES, results=RETRIEVAL_RE
     return _deduplicate(chunks)[:results]
 
 
-def _retrieve_tfidf(query, results):
-    if not VECTOR_DB_VECTORIZER.exists() or not VECTOR_DB_MATRIX.exists() or not KB_CHUNKS_FILE.exists():
-        raise FileNotFoundError("TF-IDF knowledge-base artifacts are missing. Please rebuild the knowledge base.")
+@lru_cache(maxsize=2)
+def _tfidf_index(_stamp):
     with VECTOR_DB_VECTORIZER.open("rb") as file:
         vectorizer = pickle.load(file)
-    matrix = load_npz(VECTOR_DB_MATRIX)
+    return vectorizer, load_npz(VECTOR_DB_MATRIX), json.loads(KB_CHUNKS_FILE.read_text(encoding="utf-8"))
+
+
+def _retrieve_tfidf(query, results, sources=(), title=None):
+    if not VECTOR_DB_VECTORIZER.exists() or not VECTOR_DB_MATRIX.exists() or not KB_CHUNKS_FILE.exists():
+        raise FileNotFoundError("TF-IDF knowledge-base artifacts are missing. Please rebuild the knowledge base.")
+    stamp = tuple(path.stat().st_mtime_ns for path in (VECTOR_DB_VECTORIZER, VECTOR_DB_MATRIX, KB_CHUNKS_FILE))
+    vectorizer, matrix, chunks = _tfidf_index(stamp)  # loaded once per index build, not per query
     scores = cosine_similarity(vectorizer.transform([query]), matrix).ravel()
-    ids = scores.argsort()[::-1][:results]
-    chunks = json.loads(KB_CHUNKS_FILE.read_text(encoding="utf-8"))
-    chunks = [
-        {"text": chunks[index]["text"], "metadata": chunks[index]["metadata"], "distance": 1 - scores[index]}
-        for index in ids
-        if scores[index] > 0
-    ]
-    return _deduplicate(chunks)[:results]
+    picked = []
+    for index in scores.argsort()[::-1]:
+        if scores[index] <= 0 or len(picked) >= max(results * 3, results + 5):
+            break
+        if _matches(chunks[index]["metadata"], sources, title):
+            picked.append({"text": chunks[index]["text"], "metadata": chunks[index]["metadata"], "distance": 1 - scores[index]})
+    return _deduplicate(picked)[:results]
 
 
 def retrieve_documents(query, top_k=5):

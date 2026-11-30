@@ -10,6 +10,8 @@ import pytest
 from app.db import settings
 
 os.environ["STORAGE_BACKEND"] = "json"
+# Unit tests price from the 2025 chargemaster; the 2026 charge sheet has its own tests.
+os.environ.setdefault("CHARGE_SHEET", "off")
 settings.reset_cache()
 
 

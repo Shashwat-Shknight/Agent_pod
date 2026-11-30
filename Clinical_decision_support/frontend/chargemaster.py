@@ -102,6 +102,84 @@ def supplemental_item(code: Any) -> dict[str, Any] | None:
     return supplemental_cdm().get(_normalize_code(code))
 
 
+CHARGE_SHEET_PATH = PROJECT_ROOT / "data" / "NuuCare_Charge_Sheet_2026.xlsx"
+CHARGE_SHEET_SOURCE = "2026 charge sheet"
+_SHEET_PAYERS = (("athena", "Athena Health Insurance"), ("care gap", "Care Gap Health"),
+                 ("unitedhealthcare", "UnitedHealthcare"), ("blue cross", "Blue Cross Blue Shield"),
+                 ("aetna", "Aetna"), ("cigna", "Cigna"), ("humana", "Humana"))
+
+
+def charge_sheet_active() -> bool:
+    """The 2026 charge sheet prices bills unless switched off or an explicit chargemaster is configured."""
+    if os.getenv("CHARGE_SHEET", "").strip().lower() in {"off", "2025", "0", "false", "no"}:
+        return False
+    if os.getenv("CHARGEMASTER_PATH", "").strip():
+        return False
+    return CHARGE_SHEET_PATH.is_file()
+
+
+@lru_cache(maxsize=2)
+def _charge_sheet(path: str, _mtime: float) -> dict[str, Any]:
+    cdm = pd.read_excel(path, sheet_name="CDM 2026", dtype=str, keep_default_na=False)
+    items = {}
+    for _, row in cdm.iterrows():
+        key = _normalize_code(row.get("CPT/HCPCS")) or _clean_cell(row.get("Charge Code"))
+        new = _parse_rate(_clean_cell(row.get("2026 Gross Charge")))
+        if key and new is not None:
+            items[key] = {
+                "description": _clean_cell(row.get("Charge Description")),
+                "department": _clean_cell(row.get("Department")),
+                "revenue_code": _revenue_code(row.get("Revenue Code")),
+                "setting": _clean_cell(row.get("Setting")),
+                "price_2026": new,
+                "price_2025": _parse_rate(_clean_cell(row.get("2025 Gross Charge"))),
+                "prior_auth": _clean_cell(row.get("Prior Auth Flag")),
+            }
+    payers: dict[str, dict[str, float]] = {}
+    rates = pd.read_excel(path, sheet_name="Payer Rates 2026", dtype=str, keep_default_na=False)
+    for _, row in rates.iterrows():
+        key = _normalize_code(row.get("Code")) or _clean_cell(row.get("Code"))
+        share = _parse_rate(_clean_cell(row.get("% of Gross")))
+        if key and share is not None:
+            payers.setdefault(_clean_cell(row.get("Payer")), {})[key] = float(share) / 100.0
+    return {"items": items, "payers": payers}
+
+
+def _charge_sheet_data() -> dict[str, Any] | None:
+    if not charge_sheet_active():
+        return None
+    return _charge_sheet(str(CHARGE_SHEET_PATH), CHARGE_SHEET_PATH.stat().st_mtime)
+
+
+def charge_sheet_item(code: Any, encounter_type: str = "OPD") -> dict[str, Any] | None:
+    """The 2026 charge-sheet row for a code in this setting (outpatient / inpatient / both)."""
+    data = _charge_sheet_data()
+    if not data:
+        return None
+    item = data["items"].get(_normalize_code(code)) or data["items"].get(_clean_cell(code))
+    if not item:
+        return None
+    wanted = "Inpatient" if _encounter_sheet(encounter_type) == "IPD Charges" else "Outpatient"
+    return item if item["setting"] in {wanted, "Both"} else None
+
+
+def charge_sheet_payer_rates(payer_name: str, payer_class: str) -> dict[str, Any] | None:
+    """Negotiated share of charges per code for this payer, from the 2026 charge sheet."""
+    data = _charge_sheet_data()
+    if not data:
+        return None
+    name = str(payer_name or "").lower()
+    sheet_payer = next((label for key, label in _SHEET_PAYERS if key in name), None)
+    if sheet_payer is None and payer_class in {"Medicare", "Medicaid"}:
+        sheet_payer = payer_class
+    shares = data["payers"].get(sheet_payer or "")
+    if not shares:
+        return None
+    ordered = sorted(shares.values())
+    return {"allowed_rate": round(ordered[len(ordered) // 2], 4), "by_cpt": shares,
+            "label": f"2026 charge sheet negotiated rates · {sheet_payer}"}
+
+
 def _workbook_signature() -> tuple[str, float] | None:
     source = _configured_path()
     if source is None or not source.is_file() or not _is_structured_chargemaster(source):
@@ -281,6 +359,10 @@ def assign_revenue_codes(bill: dict[str, Any]) -> list[str]:
                 if code:
                     line["Revenue Code"] = code
                     break
+        if not line["Revenue Code"]:
+            sheet_item = charge_sheet_item(line.get("CPT / HCPCS") or line.get("CPT/HCPCS Code"), str(bill.get("encounter_type") or "OPD"))
+            if sheet_item is not None:
+                line["Revenue Code"] = sheet_item["revenue_code"]
         if not line["Revenue Code"]:
             supplement = supplemental_item(line.get("CPT / HCPCS") or line.get("CPT/HCPCS Code"))
             if supplement is not None:
@@ -475,6 +557,23 @@ def price_cpt_bill_lines(
         unit_charge = None
         gross_line_total = None
         status = load_status
+        sheet_item = charge_sheet_item(normalized_code, encounter_type) if normalized_code else None
+        if sheet_item is not None:  # the 2026 charge sheet is the price of record
+            unit_charge = sheet_item["price_2026"]
+            gross_line_total = (unit_charge * quantity).quantize(Decimal("0.01"))
+            output.append({
+                "cpt_hcpcs": code,
+                "description": sheet_item["description"] or description,
+                "quantity": format(quantity, "f"),
+                "unit_charge_usd": float(unit_charge),
+                "gross_line_total_usd": float(gross_line_total),
+                "rate_source_status": "Found",
+                "rate_source": CHARGE_SHEET_SOURCE,
+                "encounter_type": encounter_type,
+                "chargemaster_sheet": source_sheet,
+                "price_2025_usd": float(sheet_item["price_2025"]) if sheet_item["price_2025"] is not None else None,
+            })
+            continue
         if not normalized_code:
             status = "Missing CPT/HCPCS code"
         elif load_status == "Found" and code_column is not None and rate_column is not None:
