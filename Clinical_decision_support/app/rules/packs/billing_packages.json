@@ -1,0 +1,201 @@
+{
+  "pack": "billing_packages",
+  "version": "2026.1",
+  "effective": "2026-01-01",
+  "owner": "Revenue Integrity & Pricing",
+  "sources": [
+    "45 CFR 180.50: hospitals publish standard charges for every item and service, including the discounted cash price and payer-specific negotiated charges",
+    "45 CFR 180.60: hospitals display 300 shoppable services in a consumer-friendly way, grouped with the ancillary services customarily provided with them",
+    "45 CFR 149.610: good faith estimate of expected charges for uninsured or self-pay patients",
+    "45 CFR 149.620: patient-provider dispute resolution when the bill is at least $400 above the good faith estimate",
+    "45 CFR 164.522(a)(1)(vi): a provider must agree when a patient who pays in full out of pocket asks that the health plan not be told about that service",
+    "26 CFR 1.501(r)-5: patients eligible for financial assistance may not be charged more than the amounts generally billed (AGB)",
+    "42 U.S.C. 1320a-7a(a)(5): civil money penalty for inducements to Medicare or Medicaid beneficiaries, including routine waivers of cost sharing",
+    "42 U.S.C. 1395w-4(g)(4): mandatory claim submission for Medicare Part B services",
+    "42 CFR 422.504(g)(1): Medicare Advantage enrollees are held harmless for amounts the plan owes",
+    "42 CFR 447.15: Medicaid providers accept the Medicaid payment as payment in full",
+    "45 CFR 147.130: in-network preventive services are covered without cost sharing",
+    "Package contents, package prices and payer package rates are synthetic demo values: load the hospital's published package prices and payer contracts in production"
+  ],
+  "packages": {
+    "PKG-DM-CARE": {
+      "name": "Diabetes care visit",
+      "category": "Chronic care",
+      "setting": ["OPD"],
+      "price": 245.0,
+      "required": [
+        {"label": "Clinic visit", "any": ["99213", "99214", "99212", "99215"]},
+        {"label": "HbA1c", "any": ["83036"]}
+      ],
+      "included": ["82947", "82962", "80048", "80053", "80061", "82043", "82570", "81001", "81003", "36415", "36416"],
+      "frequency_days": 90,
+      "valid": ["2026-01-01", "2026-12-31"],
+      "patient_text": "Your visit, the HbA1c test and the routine diabetes labs done the same day, for one price.",
+      "basis": "ADA Standards of Care: HbA1c at least twice a year, quarterly when therapy changes",
+      "typical_dx": ["E11.9"],
+      "typical_services": ["99213", "83036", "80053", "82043", "36415"]
+    },
+    "PKG-WELL-ADULT": {
+      "name": "Adult annual wellness check",
+      "category": "Preventive",
+      "setting": ["OPD"],
+      "price": 325.0,
+      "age": [18, 64],
+      "required": [
+        {"label": "Preventive visit", "any": ["99385", "99386", "99395", "99396"]},
+        {"label": "Metabolic panel", "any": ["80053", "80048"]},
+        {"label": "Lipid panel", "any": ["80061"]},
+        {"label": "Blood count", "any": ["85025"]}
+      ],
+      "included": ["36415", "83036", "84443", "81001", "81003", "82947", "86803", "82306", "84153"],
+      "frequency_days": 365,
+      "valid": ["2026-01-01", "2026-12-31"],
+      "patient_text": "Your yearly check-up with the standard blood and urine tests, for one price.",
+      "basis": "USPSTF-aligned adult screening bundle",
+      "typical_dx": ["Z00.00"],
+      "typical_services": ["99396", "80053", "80061", "85025", "36415"]
+    },
+    "PKG-WELL-SENIOR": {
+      "name": "Senior wellness check (65+)",
+      "category": "Preventive",
+      "setting": ["OPD"],
+      "price": 365.0,
+      "age": [65, 120],
+      "required": [
+        {"label": "Wellness visit", "any": ["G0438", "G0439", "99387", "99397"]},
+        {"label": "Metabolic panel", "any": ["80053", "80048"]},
+        {"label": "Lipid panel", "any": ["80061"]}
+      ],
+      "included": ["85025", "36415", "84443", "82306", "93000", "81001", "83036", "82947"],
+      "frequency_days": 365,
+      "valid": ["2026-01-01", "2026-12-31"],
+      "patient_text": "Your yearly wellness visit with heart and blood tests, for one price.",
+      "basis": "Annual wellness visit content (42 CFR 410.15) with common screening labs",
+      "typical_dx": ["Z00.00"],
+      "typical_services": ["99397", "80053", "80061", "85025", "36415"]
+    },
+    "PKG-CARDIO-EVAL": {
+      "name": "Cardiac evaluation",
+      "category": "Diagnostics",
+      "setting": ["OPD"],
+      "price": 1250.0,
+      "required": [
+        {"label": "Clinic visit", "any": ["99203", "99204", "99205", "99213", "99214", "99215"]},
+        {"label": "ECG", "any": ["93000", "93005"]},
+        {"label": "Echocardiogram", "any": ["93306"]}
+      ],
+      "included": ["93015", "80061", "80053", "80048", "85025", "36415", "71046"],
+      "frequency_days": 180,
+      "valid": ["2026-01-01", "2026-12-31"],
+      "patient_text": "Specialist visit, ECG and heart ultrasound (plus a stress test and labs if done), for one price.",
+      "basis": "ACC/AHA chest pain and heart failure work-up",
+      "typical_dx": ["R06.02"],
+      "typical_services": ["99204", "93000", "93306"]
+    },
+    "PKG-COLONOSCOPY": {
+      "name": "Colonoscopy, all-inclusive",
+      "category": "Shoppable service",
+      "setting": ["OPD"],
+      "price": 1895.0,
+      "shoppable": true,
+      "required": [
+        {"label": "Colonoscopy", "any": ["45378", "45380", "G0121", "G0105"]}
+      ],
+      "included": ["88305", "99203", "99204", "99213", "99214", "J2405", "J7030", "36415", "85025", "80048"],
+      "frequency_days": 365,
+      "valid": ["2026-01-01", "2026-12-31"],
+      "patient_text": "The colonoscopy, pathology if a biopsy is taken, and the pre-procedure visit, for one price.",
+      "basis": "CMS shoppable service list (45 CFR 180.60): colonoscopy with its ancillary services",
+      "typical_dx": ["Z12.11"],
+      "typical_services": ["45380", "88305"]
+    },
+    "PKG-KNEE-MRI": {
+      "name": "Knee MRI with specialist review",
+      "category": "Shoppable service",
+      "setting": ["OPD"],
+      "price": 975.0,
+      "shoppable": true,
+      "required": [
+        {"label": "Knee MRI", "any": ["73721"]}
+      ],
+      "included": ["73562", "99203", "99204", "99213", "99214"],
+      "frequency_days": 180,
+      "valid": ["2026-01-01", "2026-12-31"],
+      "patient_text": "The knee MRI, the knee X-ray and the visit to review the results, for one price.",
+      "basis": "CMS shoppable service list (45 CFR 180.60): MRI of a lower-extremity joint",
+      "typical_dx": ["M17.11"],
+      "typical_services": ["73721", "99213"]
+    },
+    "PKG-SLEEP": {
+      "name": "Sleep study",
+      "category": "Diagnostics",
+      "setting": ["OPD"],
+      "price": 1395.0,
+      "required": [
+        {"label": "Attended sleep study", "any": ["95810"]}
+      ],
+      "included": ["99203", "99204", "99213", "99214", "94010"],
+      "frequency_days": 365,
+      "valid": ["2026-01-01", "2026-12-31"],
+      "patient_text": "The overnight sleep study and the visit to review it, for one price.",
+      "basis": "AASM diagnostic polysomnography",
+      "typical_dx": ["G47.33"],
+      "typical_services": ["95810", "99214"]
+    }
+  },
+  "payer_package_rates": {
+    "_note": "In-network package (bundled) rates written into payer contracts. When one applies, it is the only compliant way to bill those services to that payer; billing them one by one would unbundle the contract.",
+    "rates": [
+      {"payer_match": "summit", "package": "PKG-DM-CARE", "rate": 230.0, "label": "Summit Commercial chronic-care package rate (synthetic)"},
+      {"payer_match": "summit", "package": "PKG-CARDIO-EVAL", "rate": 1150.0, "label": "Summit Commercial cardiac evaluation package rate (synthetic)"},
+      {"payer_match": "care gap", "package": "PKG-DM-CARE", "rate": 215.0, "label": "Care Gap Value PPO diabetes package rate (synthetic)"},
+      {"payer_match": "care gap", "package": "PKG-COLONOSCOPY", "rate": 1450.0, "label": "Care Gap Value PPO colonoscopy package rate (synthetic)"},
+      {"payer_match": "care gap", "package": "PKG-KNEE-MRI", "rate": 720.0, "label": "Care Gap Value PPO knee MRI package rate (synthetic)"},
+      {"payer_match": "athena", "package": "PKG-COLONOSCOPY", "rate": 1600.0, "label": "Athena PPO colonoscopy package rate (synthetic)"},
+      {"payer_match": "athena", "package": "PKG-SLEEP", "rate": 1050.0, "label": "Athena PPO sleep study package rate (synthetic)"}
+    ]
+  },
+  "payer_classes": {
+    "Self-pay": {"packages": "allowed", "text": "Uninsured and self-pay patients may buy any published package price.", "citation": "45 CFR 180.50; 45 CFR 149.610"},
+    "Commercial": {"packages": "contract", "text": "In network, the payer contract sets the price: a package applies only when the contract has a package rate, otherwise each service is billed at its contracted rate.", "citation": "Payer contract terms"},
+    "Medicare": {"packages": "never", "text": "Medicare pays by its own fee schedules and every covered service must be claimed; a hospital package price or a cost-sharing discount would be a beneficiary inducement.", "citation": "42 U.S.C. 1395w-4(g)(4); 42 U.S.C. 1320a-7a(a)(5)"},
+    "Medicare Advantage": {"packages": "never", "text": "The plan contract sets the price and the enrollee owes only plan cost sharing; package discounts to Medicare enrollees are beneficiary inducements.", "citation": "42 CFR 422.504(g)(1); 42 U.S.C. 1320a-7a(a)(5)"},
+    "Medicare Supplement": {"packages": "never", "text": "Medigap pays after Original Medicare, so Medicare's fee schedules and claim rules apply.", "citation": "42 U.S.C. 1395w-4(g)(4)"},
+    "Medicaid": {"packages": "never", "text": "The Medicaid payment is payment in full; the patient cannot be charged a package price for covered care.", "citation": "42 CFR 447.15"},
+    "TRICARE": {"packages": "never", "text": "TRICARE allowable charges apply and covered care is claimed to TRICARE.", "citation": "32 CFR 199.7"},
+    "Workers' Compensation": {"packages": "never", "text": "The state workers' compensation fee schedule applies and the injured worker owes nothing.", "citation": "State workers' compensation fee schedule"}
+  },
+  "self_pay_election": {
+    "payer_classes": ["Commercial"],
+    "min_savings": 25.0,
+    "text": "An insured patient may pay the package price in full and ask in writing that the health plan not be billed for these services.",
+    "citation": "45 CFR 164.522(a)(1)(vi)",
+    "caveats": [
+      "The plan is not billed, so this payment does not count toward the deductible or out-of-pocket maximum.",
+      "The patient asks in writing and pays in full before the claim would have been sent.",
+      "Offered only when it saves the patient money; billing the plan stays the default."
+    ]
+  },
+  "agb": {
+    "percent": 0.36,
+    "method": "Look-back method: Medicare fee-for-service and private-insurer claims allowed in the prior 12 months, divided by their gross charges (synthetic 36%)",
+    "citation": "26 CFR 1.501(r)-5"
+  },
+  "gfe": {"dispute_threshold": 400.0, "citation": "45 CFR 149.610", "dispute_citation": "45 CFR 149.620"},
+  "rules": {
+    "PRC-001": {"title": "Every required service was performed", "text": "A package price is used only when all of its required services were performed and documented; otherwise the patient would pay for care that was not given.", "citation": "Package terms (billing_packages pack)"},
+    "PRC-002": {"title": "Care setting", "text": "Each package is defined for one setting (outpatient or inpatient).", "citation": "Package terms (billing_packages pack)"},
+    "PRC-003": {"title": "Age band", "text": "Age-specific packages follow the CPT preventive-medicine age bands.", "citation": "CPT preventive medicine services 99381-99397"},
+    "PRC-004": {"title": "Frequency (history-aware)", "text": "A package is sold once per its frequency window; the patient's prior billed packages and services are checked.", "citation": "Package terms (billing_packages pack)"},
+    "PRC-005": {"title": "Valid on the date of service", "text": "The published package price must be in effect on the date of service.", "citation": "45 CFR 180.50"},
+    "PRC-006": {"title": "The payer allows it", "text": "Government programs never use hospital package prices; commercial plans only through a contracted package rate.", "citation": "See payer_classes"},
+    "PRC-007": {"title": "No unbundling of a contracted package", "text": "When the payer contract has a package rate for these services, billing them one by one is not allowed.", "citation": "Payer contract terms"},
+    "PRC-008": {"title": "Financial assistance cap (AGB)", "text": "A patient eligible for financial assistance pays no more than the amounts generally billed.", "citation": "26 CFR 1.501(r)-5"},
+    "PRC-009": {"title": "Good faith estimate", "text": "A self-pay price is given in a good faith estimate; a bill $400 or more above it gives the patient dispute rights.", "citation": "45 CFR 149.610; 45 CFR 149.620"},
+    "PRC-010": {"title": "Patient election", "text": "An insured patient may pay in full and restrict disclosure to the plan; commercial plans only, never Medicare, Medicaid or TRICARE.", "citation": "45 CFR 164.522(a)(1)(vi)"}
+  },
+  "recommendation": {
+    "_note": "Lowest patient price among compliant options that need no patient election; ties go to the higher hospital revenue. An election is offered separately when it saves the patient at least min_savings.",
+    "tie_tolerance": 0.005
+  }
+}

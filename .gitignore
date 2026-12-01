@@ -81,5 +81,7 @@ Clinical_decision_support/data/access_control.tmp
 Clinical_decision_support/data/vbc_state.json
 Clinical_decision_support/data/vbc_state.tmp
 Clinical_decision_support/data/vbc_poc_state.json
+Clinical_decision_support/data/rcm_ledger.jsonl
+Clinical_decision_support/data/rcm_ledger.jsonl.lock
 Clinical_decision_support/data/vbc_poc_state.tmp
 Clinical_decision_support/data/vbc_poc_state.lock

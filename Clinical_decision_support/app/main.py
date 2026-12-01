@@ -4,6 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from app import vbc_poc
+from app.api.rcm_routes import router as rcm_router
 from app.api.reference_routes import router as reference_router
 from app.api.routes import router
 from app.db.client import StorageError
@@ -26,6 +27,7 @@ def create_app() -> FastAPI:
     )
     application.include_router(router)
     application.include_router(reference_router)
+    application.include_router(rcm_router)  # revenue-cycle domain service
     if vbc_poc.enabled():  # feature flag: VBC_POC_ENABLED=0 removes the POC without touching the encounter flow
         from app.api.vbc_routes import router as vbc_router
 

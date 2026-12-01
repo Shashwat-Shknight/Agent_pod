@@ -163,6 +163,16 @@ def charge_sheet_item(code: Any, encounter_type: str = "OPD") -> dict[str, Any] 
     return item if item["setting"] in {wanted, "Both"} else None
 
 
+def charge_sheet_catalog(encounter_type: str = "OPD") -> list[dict[str, Any]]:
+    """Every CPT/HCPCS-coded item of the 2026 charge sheet for this setting (for quotes and the price advisor)."""
+    data = _charge_sheet_data()
+    if not data:
+        return []
+    wanted = "Inpatient" if _encounter_sheet(encounter_type) == "IPD Charges" else "Outpatient"
+    return sorted(({"code": code, **item, "price_2026": float(item["price_2026"])} for code, item in data["items"].items()
+                   if item["setting"] in {wanted, "Both"} and len(code) == 5 and code.isalnum()), key=lambda item: item["code"])
+
+
 def charge_sheet_payer_rates(payer_name: str, payer_class: str) -> dict[str, Any] | None:
     """Negotiated share of charges per code for this payer, from the 2026 charge sheet."""
     data = _charge_sheet_data()

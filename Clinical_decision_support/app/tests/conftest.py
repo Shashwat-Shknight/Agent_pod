@@ -25,3 +25,11 @@ def _json_backend(monkeypatch):
     monkeypatch.setattr(llm_client, "_grok_settings", lambda: None)
     yield
     settings.reset_cache()
+
+
+@pytest.fixture(autouse=True)
+def _rcm_ledger(tmp_path, monkeypatch):
+    """Each test writes its RCM ledger to a private file, and the simulated payer pays per contract."""
+    monkeypatch.setenv("RCM_LEDGER_PATH", str(tmp_path / "rcm_ledger.jsonl"))
+    monkeypatch.delenv("PAYER_SIMULATION", raising=False)
+    yield

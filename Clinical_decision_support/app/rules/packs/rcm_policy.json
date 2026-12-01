@@ -1,6 +1,6 @@
 {
   "pack": "rcm_policy",
-  "version": "2026.4",
+  "version": "2026.5",
   "effective": "2026-01-01",
   "owner": "Revenue Integrity",
   "sources": [
@@ -218,6 +218,7 @@
     "CO-27": "Expenses incurred after coverage terminated",
     "CO-16": "Claim lacks information needed for adjudication",
     "DISC": "Uninsured self-pay discount (not a payer adjustment)",
+    "PKG": "Hospital package price (self-pay package, not a payer adjustment)",
     "SELF": "Patient responsibility: no insurance on file",
     "OA-23": "Impact of prior payer adjudication: amount paid by the secondary payer",
     "CO-29": "Time limit for filing has expired",

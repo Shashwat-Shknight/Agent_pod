@@ -6,6 +6,11 @@ Sheets written (EHR.SHEETS, one row per encounter):
   Billing_Claims       - one line per adjudicated CPT (Source = "NuuCare RCM")
   Encounters           - primary diagnosis and status of the visit once it is coded and billed
 Claims themselves stay in BILLING.CLAIMS; their JSON carries the submission and remittance history.
+
+Every status change goes through the claim state machine (app.rcm.lifecycle) and is written to the
+hash-chained RCM ledger (BILLING.RCM_EVENTS). Submission is gated by the scrubber (app.rcm.scrubber);
+the 277CA and 835 are real X12 documents, and posting reads the parsed 835 (app.rcm.remit), which also
+finds payments below contract.
 """
 
 from __future__ import annotations
@@ -13,11 +18,12 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any
 
-from frontend import rcm
+from app.rcm import engine as rcm
+from app.rcm import ledger, lifecycle, pricing, remit, risk, scrubber, x12
+from app.rcm.gateway import REJECTION_ENTITY, get_gateway
 from frontend.api_client import HealthcareApiClient
 from frontend.ehr_chart import primary_coverage, secondary_coverage
 from frontend.orders_service import service_date
-from frontend.payer_gateway import get_gateway
 
 MAX_POINTERS = 4  # 837P allows four diagnosis pointers per service line
 
@@ -102,7 +108,7 @@ def adjudicate_lines(lines: list[dict[str, Any]], benefits: dict[str, Any], dx_c
     """Primary payer adjudication, then the secondary payer (coordination of benefits) when there is one."""
     claim = [rcm.ClaimLine(line["code"], line["description"], line["charge"], tuple(line.get("dx") or ()),
                            bool(line.get("auth_required")), str(line.get("auth_number") or ""), line.get("units") or 1.0,
-                           str(line.get("bundled") or ""), line.get("allowed_override"))
+                           str(line.get("bundled") or ""), line.get("allowed_override"), package=str(line.get("package") or ""))
              for line in lines]
     primary = get_gateway().remittance(claim, benefits, primary_dx=dx_codes[0] if dx_codes else "")
     return rcm.coordinate_benefits(primary, secondary) if secondary else primary
@@ -110,8 +116,12 @@ def adjudicate_lines(lines: list[dict[str, Any]], benefits: dict[str, Any], dx_c
 
 def save_send_to_rcm(record: dict[str, Any], chart: dict[str, Any] | None, benefits: dict[str, Any],
                      adjudication: dict[str, Any], *, collected_at_visit: float = 0.0,
-                     client: HealthcareApiClient | None = None) -> dict[str, Any]:
-    """Persist the benefits snapshot, open the patient account and stamp the encounter's diagnosis."""
+                     client: HealthcareApiClient | None = None, actor: str = "system",
+                     pricing_choice: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Persist the benefits snapshot, open the patient account and stamp the encounter's diagnosis.
+
+    ``pricing_choice`` (app.rcm.pricing.selection) records how the encounter was priced - item by item, a hospital
+    package, a payer package rate or a patient election - on the ledger event."""
     client = client or HealthcareApiClient()
     patient_id = str(record.get("ehr_patient_id") or "")
     encounter_id = str(record.get("ehr_encounter_id") or record.get("id") or "")
@@ -134,12 +144,25 @@ def save_send_to_rcm(record: dict[str, Any], chart: dict[str, Any] | None, benef
             "a corrected claim is needed to change it, so the posted account was left unchanged."
         )
     if existing:  # re-sending before submission keeps payments already posted
-        for field in ("Patient_Payments", "Financial_Assistance", "Claim_IDs"):
+        for field in ("Patient_Payments", "Financial_Assistance", "Claim_IDs", "Denial_Status", "Denial_History"):
             account[field] = existing.get(field) or account.get(field)
         if not collected_at_visit:
             account["Patient_Paid_At_Discharge"] = existing.get("Patient_Paid_At_Discharge") or 0.0
         account = rcm.refresh_account(account)
+    origin = existing or {"Account_ID": encounter_id, "Encounter_ID": encounter_id, "Patient_ID": patient_id, "Claim_Status": ""}
+    event = "sent_self_pay" if account["Claim_Status"] == "Self-pay" else "sent_to_rcm"
+    totals = adjudication.get("totals") or {}
+    account, spec = lifecycle.advance(account, event, actor=actor, before=origin, record=False, payload={
+        "service_date": account.get("Service_Date"), "payer": benefits.get("payer"), "payer_class": benefits.get("payer_class"),
+        "charge": totals.get("charge"), "allowed": totals.get("allowed"), "payer_expected": totals.get("payer"),
+        "secondary_expected": totals.get("secondary", 0.0), "patient": totals.get("patient"), "expected_denied": totals.get("denied"),
+        "bundled": totals.get("bundled", 0.0), "codes": [line.get("code") for line in adjudication.get("lines") or []],
+        "resend": bool(existing),
+        "pricing": {key: pricing_choice.get(key) for key in (
+            "option", "kind", "label", "packages", "recommended", "followed_recommendation", "patient", "itemized_patient",
+            "patient_saves", "election", "pack_version")} if pricing_choice else None})
     client.upsert_patient_records(patient_id, "Patient_Balance", [account], "Account_ID")
+    lifecycle.write(account, spec)
     client.upsert_patient_records(patient_id, "Payer_Plan_Benefits", [rcm.benefits_row(
         benefits, patient_id=patient_id, mrn=mrn, encounter_id=encounter_id, guarantor=guarantor, account=account)],
         "Benefit_Key")
@@ -179,41 +202,139 @@ def save_account(account: dict[str, Any], client: HealthcareApiClient | None = N
     return saved[0] if saved else account
 
 
+def billing_history(chart: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The patient's billed lines from the chart (duplicate-claim edit)."""
+    return [row for row in ((chart or {}).get("records") or {}).get("Billing_Claims") or [] if isinstance(row, dict)]
+
+
+def remittance_lines(client: HealthcareApiClient | None = None) -> list[dict[str, Any]]:
+    """Allowed vs charge per payer and service from posted 835s and paid chart claims (payer evidence for pricing)."""
+    try:
+        rows = (client or HealthcareApiClient()).get_sheet("Billing_Claims").get("records", [])
+    except Exception:  # noqa: BLE001 - pricing falls back to the contract without remittance history
+        rows = []
+    try:
+        events = ledger.events()
+    except Exception:  # noqa: BLE001
+        events = []
+    return pricing.remittance_lines(rows, events)
+
+
+def remittance_outcomes(client: HealthcareApiClient | None = None) -> list[dict[str, Any]]:
+    """Adjudicated line outcomes across all patients: what the risk model learns from."""
+    try:
+        rows = (client or HealthcareApiClient()).get_sheet("Billing_Claims").get("records", [])
+    except Exception:  # noqa: BLE001 - the model falls back to its priors without history
+        rows = []
+    try:
+        events = ledger.events()
+    except Exception:  # noqa: BLE001
+        events = []
+    return risk.outcomes_from(rows, events)
+
+
+def scrub_account(record: dict[str, Any], chart: dict[str, Any] | None, account: dict[str, Any] | None,
+                  claims: list[dict[str, Any]] | None = None, *, actor: str = "system", record_event: bool = False,
+                  benefits: dict[str, Any] | None = None, outcomes: list[dict[str, Any]] | None = None,
+                  today: date | None = None) -> dict[str, Any]:
+    """Run the scrubber and the denial-risk model for an encounter's claim; optionally log it to the ledger."""
+    estimate = record.get("bill_estimate") or {}
+    encounter_id = str(record.get("ehr_encounter_id") or record.get("id") or "")
+    account = account or {"Account_ID": encounter_id, "Encounter_ID": encounter_id, "Patient_ID": record.get("ehr_patient_id"),
+                          "Service_Date": service_date(record).isoformat(), "Claim_Status": ""}
+    benefits = benefits or encounter_benefits(record, chart, benefit_rows())
+    lines = estimate.get("claim_lines") or []
+    dx_codes = diagnosis_codes(record)
+    result = scrubber.scrub(account=account, lines=lines, claims=claims or [], benefits=benefits, dx_codes=dx_codes,
+                            history=billing_history(chart), today=today)
+    result["risk"] = risk.score(lines=lines, findings=result["findings"], payer_class=benefits.get("payer_class", "Commercial"),
+                                payer=benefits.get("payer", ""), outcomes=remittance_outcomes() if outcomes is None else outcomes)
+    if record_event and lifecycle.allowed(account, "scrubbed"):
+        compact = [{key: item.get(key) for key in ("edit", "severity", "code", "title", "owner", "fix", "root_cause", "expected_carc")}
+                   for item in result["findings"]]
+        lifecycle.advance(account, "scrubbed", actor=actor, payload={
+            "clean": result["clean"], "errors": result["errors"], "warnings": result["warnings"], "findings": compact,
+            "risk": result["risk"]["probability"], "risk_band": result["risk"]["band"], "pack_version": result["pack_version"]})
+    return result
+
+
 def submit_claims(account: dict[str, Any], claims: list[dict[str, Any]], *, client: HealthcareApiClient | None = None,
-                  now: datetime | None = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Send the encounter's claims to the clearinghouse (837); 277CA acceptance is checked on the spot."""
+                  now: datetime | None = None, actor: str = "system", scrub: dict[str, Any] | None = None,
+                  override_reason: str = "") -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Send the encounter's claims to the clearinghouse (837) and read its 277CA acknowledgment.
+
+    A scrub with errors blocks submission unless an authorized user gives an override reason (ledgered)."""
     now = now or datetime.now()
-    if str(account.get("Claim_Status") or "") not in {"Ready to submit", "Rejected", "Draft", ""}:
+    if str(account.get("Claim_Status") or "") not in lifecycle.SUBMITTABLE:
         raise ValueError(f"Account {account.get('Account_ID')} is already {account.get('Claim_Status')}; it cannot be submitted again.")
     if not claims:
         raise ValueError("Generate the claims for this encounter before submitting them.")
+    pending: list[dict[str, Any]] = []
+    row = dict(account)
+    if scrub is not None and not scrub.get("clean"):
+        titles = "; ".join(f"{item['edit']} {item['title']}" for item in scrub["findings"] if item["severity"] == "error")
+        if not override_reason.strip():
+            raise ValueError(f"The scrubber blocked submission ({scrub.get('errors')} error(s): {titles}). "
+                             "Fix them, or release with an override reason.")
+        row, spec = lifecycle.advance(row, "scrub_override", actor=actor, detail=override_reason.strip(), record=False,
+                                      payload={"reason": override_reason.strip(), "blocking": scrub.get("blocking") or []})
+        pending.append(spec)
     gateway = get_gateway()
-    updated = []
-    rejected = []
+    results = []
     for claim in claims:
         accepted, problems = gateway.acknowledge(claim)
+        info = claim.get("Patient Information") or {}
+        results.append({"claim_id": claim["Claim ID"], "accepted": accepted, "problems": problems,
+                        "entity": REJECTION_ENTITY.get(problems[0], "PR") if problems else "",
+                        "amount": rcm._number(claim.get("Claim Amount") or claim.get("Total Facility Amount")),
+                        "patient_name": info.get("Patient Name") or account.get("Patient_Name") or "",
+                        "member_id": info.get("Member ID") or "", "service_date": account.get("Service_Date")})
+    batch_id = f"B{now:%y%m%d%H%M%S}"
+    provider = (claims[0].get("Rendering Provider") or claims[0].get("Provider Information") or {}) if claims else {}
+    acknowledgment = x12.build_277ca(results, batch_id=batch_id, provider_npi=str((provider or {}).get("NPI") or ""), now=now)
+    statuses = {item["claim_id"]: item for item in x12.parse_277ca(acknowledgment)["claims"]}
+    stamp = now.strftime("%Y-%m-%d %H:%M")
+    updated, rejected = [], []
+    for claim in claims:
+        ack = statuses.get(claim["Claim ID"], {})
         history = list(claim.get("Lifecycle") or [])
-        history.append({"at": now.strftime("%Y-%m-%d %H:%M"), "event": "Submitted (837 to clearinghouse)"})
-        if not accepted:
-            status = "Rejected"
-            history.append({"at": now.strftime("%Y-%m-%d %H:%M"), "event": "277CA rejected: missing " + ", ".join(problems)})
+        history.append({"at": stamp, "event": "Submitted (837 to clearinghouse)"})
+        if ack.get("status") == "Rejected":
             rejected.append(claim["Claim ID"])
+            history.append({"at": stamp, "event": f"277CA rejected ({ack.get('category')}:{ack.get('status_code')}): {ack.get('message')}"})
+            status = "Rejected"
         else:
+            history.append({"at": stamp, "event": f"277CA accepted by payer · payer claim {ack.get('payer_claim_number', '')}"})
             status = "Accepted"
-            history.append({"at": now.strftime("%Y-%m-%d %H:%M"), "event": "277CA accepted by payer"})
-        updated.append({**claim, "Status": status, "Lifecycle": history, "Submitted At": now.strftime("%Y-%m-%d %H:%M")})
-    row = dict(account)
+        updated.append({**claim, "Status": status, "Lifecycle": history, "Submitted At": stamp,
+                        "Acknowledgment (X12 277CA)": acknowledgment, "Payer Claim Number": ack.get("payer_claim_number", "")})
     row["Claim_IDs"] = ";".join(claim["Claim ID"] for claim in claims)
-    row["Claim_Status"] = "Rejected" if rejected else "Accepted"
+    frequency = "7" if str(account.get("Denial_Status") or "") == "Corrected claim sent" else "1"
+    row, spec = lifecycle.advance(row, "submitted", actor=actor, record=False, payload={
+        "batch_id": batch_id, "claim_ids": [claim["Claim ID"] for claim in claims],
+        "claim_types": [claim.get("Claim Type") for claim in claims], "frequency": frequency,
+        "charge": rcm.money(sum(item["amount"] for item in results)), "service_date": account.get("Service_Date"),
+        "scrub_clean": None if scrub is None else bool(scrub.get("clean")),
+        "risk": None if scrub is None else (scrub.get("risk") or {}).get("probability")})
+    pending.append(spec)
+    row, spec = lifecycle.advance(row, "ack_rejected" if rejected else "ack_accepted", actor="clearinghouse (277CA)", record=False,
+                                  payload={"batch_id": batch_id, "rejected": rejected,
+                                           "problems": sorted({p for item in results for p in item["problems"]}),
+                                           "payer_claim_numbers": {cid: item.get("payer_claim_number", "") for cid, item in statuses.items()}})
+    pending.append(spec)
     row = rcm.refresh_account(row)
     save_account(row, client)
+    for spec in pending:
+        lifecycle.write(row, spec)
     return row, updated
 
 
 def post_remittance(record: dict[str, Any], chart: dict[str, Any] | None, account: dict[str, Any],
                     claims: list[dict[str, Any]], *, client: HealthcareApiClient | None = None,
-                    today: date | None = None) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
-    """Apply the payer's 835 for every claim of the encounter, move accumulators, statement the patient."""
+                    today: date | None = None, actor: str = "system",
+                    mode: str | None = None) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
+    """Receive and post the payer's 835 for every claim of the encounter: build (simulated payer), parse,
+    post from the parsed document, compare with the contract, move accumulators, statement the patient."""
     client = client or HealthcareApiClient()
     today = today or date.today()
     if str(account.get("Claim_Status") or "") != "Accepted":
@@ -226,9 +347,36 @@ def post_remittance(record: dict[str, Any], chart: dict[str, Any] | None, accoun
     dx_codes = diagnosis_codes(record)
     rows = benefit_rows(client)
     benefits = encounter_benefits(record, chart, rows)
-    adjudication = adjudicate_lines(lines, benefits, dx_codes, encounter_secondary_benefits(record, chart))
+    secondary = encounter_secondary_benefits(record, chart)
+    provider = (claims[0].get("Rendering Provider") or claims[0].get("Provider Information") or {}) if claims else {}
+    cycle = remit.run(lines, benefits, primary_dx=dx_codes[0] if dx_codes else "", secondary_benefits=secondary, claims=claims,
+                      account=account, gateway=get_gateway(mode), payee_npi=str((provider or {}).get("NPI") or ""))
+    if not cycle["balanced"]:
+        raise ValueError("The 835 does not balance and was not posted: " + "; ".join(cycle["problems"][:3]))
+    adjudication = cycle["posted"]
+    adjudication.update(era=cycle["era"], variances=cycle["variances"], underpaid=cycle["underpaid"], simulation=cycle["simulation"])
     posted = rcm.post_remittance(account, adjudication, today)
+    event = {"Paid": "remit_paid", "Partially denied": "remit_partial", "Denied": "remit_denied"}.get(posted["Claim_Status"], "remit_partial")
+    totals = adjudication["totals"]
+    posted, remit_spec = lifecycle.advance(posted, event, actor="payer (835)", before=account, record=False, payload={
+        "payer": benefits.get("payer"), "payer_class": benefits.get("payer_class"), "trace": adjudication.get("trace"),
+        "secondary_payer": adjudication.get("secondary_payer", ""), "charge": totals["charge"], "allowed": totals["allowed"],
+        "paid": totals["payer"], "secondary_paid": totals.get("secondary", 0.0), "patient": totals["patient"],
+        "denied": totals["denied"], "contractual": totals["contractual"], "service_date": account.get("Service_Date"),
+        "denial_codes": sorted({code for line in adjudication["denied_lines"] for code in line["carc"]}),
+        "lines": [{key: line.get(key) for key in ("code", "charge", "allowed", "payer", "secondary", "patient", "denied", "carc")}
+                  for line in adjudication["lines"]],
+        "simulation": cycle["simulation"].get("mode"), "balanced": cycle["balanced"]})
+    pending = [remit_spec]
+    if cycle["variances"]:
+        posted, spec = lifecycle.advance(posted, "underpayment_found", actor="payment integrity", record=False, payload={
+            "underpaid": cycle["underpaid"], "payer_shortfall": cycle["payer_shortfall"], "payer": benefits.get("payer"),
+            "lines": [{key: item.get(key) for key in ("code", "kind", "expected_allowed", "paid_allowed", "expected_paid", "paid", "variance")}
+                      for item in cycle["variances"]]})
+        pending.append(spec)
     save_account(posted, client)
+    for spec in pending:
+        lifecycle.write(posted, spec)
     patient_id = str(account["Patient_ID"])
     encounter_id = str(account["Encounter_ID"])
     coverage = primary_coverage(chart) if chart else {}
@@ -252,11 +400,16 @@ def post_remittance(record: dict[str, Any], chart: dict[str, Any] | None, accoun
         updated_claims.append({
             **claim, "Status": status, "Lifecycle": history,
             "Remittance": {
-                "Payer Claim Control Number": rcm.control_number(claim["Claim ID"]),
+                "Payer Claim Control Number": next((line.get("payer_claim_number") for line in claim_lines_
+                                                    if line.get("payer_claim_number")), rcm.control_number(claim["Claim ID"])),
                 "Adjudication Date": today.isoformat(),
                 "Paid Amount": paid,
                 "Patient Responsibility": rcm.money(sum(line["patient"] for line in claim_lines_)),
                 "Lines": claim_lines_,
+                "EFT Trace": adjudication.get("trace", ""),
+                "ERA (X12 835)": adjudication["era"]["primary"],
+                "Secondary ERA (X12 835)": adjudication["era"].get("secondary", ""),
+                "Variances": [item for item in adjudication.get("variances") or [] if item["code"] in codes],
             },
         })
         for line in claim_lines_:
@@ -288,3 +441,44 @@ def post_remittance(record: dict[str, Any], chart: dict[str, Any] | None, accoun
     client.upsert_patient_records(patient_id, "Encounters", [{"Encounter_ID": encounter_id, "Status": f"Billed - {posted['Claim_Status']}"}],
                                   "Encounter_ID")
     return posted, updated_claims, adjudication
+
+
+# ---------------------------------------------------------------- denial work & payments (ledgered)
+def record_event(account: dict[str, Any], event: str, *, actor: str = "system", detail: str = "",
+                 payload: dict[str, Any] | None = None, client: HealthcareApiClient | None = None,
+                 save: bool = True, before: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Apply a lifecycle event to an account, save it, then write the event to the ledger.
+
+    ``before`` is the account as it was before the caller changed other fields (e.g. a write-off amount),
+    so the transition is validated against the real starting status."""
+    row, spec = lifecycle.advance(account, event, actor=actor, detail=detail, payload=payload, before=before, record=False)
+    row = rcm.refresh_account(row)
+    if save:
+        row = save_account(row, client)
+    lifecycle.write(row, spec)
+    return row
+
+
+def post_payment(account: dict[str, Any], amount: float, *, kind: str = "payment", actor: str = "system",
+                 client: HealthcareApiClient | None = None) -> dict[str, Any]:
+    """Patient payment, point-of-service payment or financial assistance: posted and ledgered."""
+    updated = rcm.apply_payment(account, amount, kind=kind)
+    event = "financial_assistance" if kind == "assistance" else "patient_payment"
+    return record_event(updated, event, actor=actor, before=account, client=client,
+                        detail=f"${amount:,.2f} {kind}", payload={"amount": rcm.money(amount), "kind": kind,
+                                                                   "balance_after": updated.get("Delta_Patient_Balance")})
+
+
+def account_events(account_id: str) -> list[dict[str, Any]]:
+    try:
+        return ledger.events(account_id)
+    except Exception:  # noqa: BLE001 - the screens show the account without its ledger when it is unreachable
+        return []
+
+
+def ledger_events() -> list[dict[str, Any]]:
+    """Every ledger event (all accounts), oldest first; empty when the ledger is unreachable."""
+    try:
+        return ledger.events()
+    except Exception:  # noqa: BLE001
+        return []

@@ -1,4 +1,7 @@
-"""Claim lifecycle card: submit (837 -> 277CA), post remittance (835), then the patient statement."""
+"""Claim lifecycle card: scrub, submit (837 -> 277CA), post remittance (835), then the patient statement.
+
+Shows the pre-submission check (scrubber + denial risk), the account's ledger timeline with its hash-chain
+verification, and the X12 277CA / 835 documents exchanged with the payer."""
 
 from html import escape
 
@@ -6,6 +9,7 @@ import requests
 import streamlit as st
 
 from app.db.settings import use_snowflake
+from app.rcm import ledger as rcm_ledger
 from frontend import rcm, rcm_service
 from frontend.api_client import HealthcareApiClient
 from frontend.ui.components import badge, card_title, render_banner, render_html_table, render_tiles
@@ -48,9 +52,13 @@ def _save_claims(updated, claims):
             billing_repo.save_claim(claim, actor=current_user()["username"])
 
 
-def _submit(record, account, selected_claims, claims):
+def _submit(record, account, selected_claims, claims, override_key=""):
+    user = current_user()["username"]
+    override = str(st.session_state.get(override_key) or "") if override_key else ""
     try:
-        posted, updated = rcm_service.submit_claims(account, selected_claims)
+        scrub = rcm_service.scrub_account(record, record_chart(record), account, selected_claims, actor=user,
+                                          record_event=True) if record else None
+        posted, updated = rcm_service.submit_claims(account, selected_claims, actor=user, scrub=scrub, override_reason=override)
         _save_claims(updated, claims)
     except (RuntimeError, requests.exceptions.RequestException, ValueError) as error:
         st.session_state[FLASH_KEY] = ("error", f"Claims were not submitted: {backend_error_message(error)}")
@@ -69,7 +77,9 @@ def _submit(record, account, selected_claims, claims):
 
 def _remit(record, account, selected_claims, claims):
     try:
-        posted, updated, adjudication = rcm_service.post_remittance(record, record_chart(record), account, selected_claims)
+        posted, updated, adjudication = rcm_service.post_remittance(record, record_chart(record), account, selected_claims,
+                                                                    actor=current_user()["username"],
+                                                                    mode=st.session_state.get("rcm_payer_mode"))
         _save_claims(updated, claims)
     except (RuntimeError, requests.exceptions.RequestException, ValueError) as error:
         st.session_state[FLASH_KEY] = ("error", f"Remittance was not posted: {backend_error_message(error)}")
@@ -84,9 +94,73 @@ def _remit(record, account, selected_claims, claims):
     log_action("claim.remittance", f"{posted['Account_ID']}: {posted['Claim_Status']} · payer ${totals['payer']:,.2f} · patient ${totals['patient']:,.2f}")
     refresh_ehr_cache()
     message = f"835 posted: {posted['Claim_Status']} · payer paid ${totals['payer']:,.2f} · patient owes ${posted['Delta_Patient_Balance']:,.2f}"
+    if adjudication.get("underpaid"):
+        message += f" · ${adjudication['underpaid']:,.2f} allowed below contract (underpayment queued)"
     if posted.get("Statement_Date"):
         message += f" · statement {posted['Statement_Date']}, due {posted['Payment_Due_Date']}"
     st.session_state[FLASH_KEY] = ("success", message)
+
+
+def _render_precheck(record, account, selected_claims):
+    try:
+        scrub = rcm_service.scrub_account(record, record_chart(record), account, selected_claims)
+    except (RuntimeError, requests.exceptions.RequestException, ValueError) as error:
+        st.caption(f"Pre-submission check unavailable: {backend_error_message(error)}")
+        return
+    risk = scrub["risk"]
+    tone = "ok" if scrub["clean"] and not scrub["warnings"] else "warn" if scrub["clean"] else "danger"
+    render_banner(
+        "Pre-submission check: " + ("clean" if scrub["clean"] and not scrub["warnings"] else
+                                    f"{scrub['warnings']} warning(s)" if scrub["clean"] else f"{scrub['errors']} error(s) hold this claim"),
+        f"Denial risk {risk['band']} ({risk['probability']:.0%}) · {risk['summary']} · claim_edits {scrub['pack_version']}",
+        tone=tone, icon="&#10003;" if tone == "ok" else "&#9888;",
+        trailing=badge(f"Risk {risk['probability']:.0%}", {"Low": "green", "Medium": "amber", "High": "red"}.get(risk["band"], "gray")))
+    issues = [item for item in scrub["findings"] if item["severity"] in {"error", "warning"}]
+    if issues:
+        render_html_table(["Edit", "Severity", "Code", "Finding", "Fix", "Owner", "Prevents"],
+                          [[f"<code>{escape(item['edit'])}</code>", badge(item["severity"].upper(), "red" if item["severity"] == "error" else "amber"),
+                            escape(item["code"] or "claim"), escape(item["message"]), escape(item["fix"]), escape(item["owner"]),
+                            escape(item["expected_carc"])] for item in issues],
+                          ["blocked" if item["severity"] == "error" else "" for item in issues])
+
+
+def _render_ledger(account):
+    events = rcm_service.account_events(str(account.get("Account_ID") or ""))
+    if not events:
+        return
+    check = rcm_ledger.verify(events)
+    st.markdown(f'<div class="nc-label" style="margin-top:.6rem">RCM ledger · {len(events)} events · '
+                + ("hash chain verified" if check["ok"] else "HASH CHAIN BROKEN: " + escape(check["broken"][0]["reason"]))
+                + "</div>", unsafe_allow_html=True)
+    render_html_table(
+        ["#", "When", "Event", "Status", "By", "Detail"],
+        [[str(event.get("seq")), escape(str(event.get("at", "")).replace("T", " ")), escape(event.get("label") or event.get("type", "")),
+          escape(f"{event.get('from_status') or '(new)'} → {event.get('to_status')}" if event.get("from_status") != event.get("to_status")
+                 else str(event.get("to_status") or "")),
+          escape(str(event.get("actor") or "")), escape(str(event.get("detail") or "")[:140])] for event in events],
+    )
+
+
+def _render_documents(selected_claims, encounter_id):
+    docs = []
+    for claim in selected_claims:
+        if claim.get("Acknowledgment (X12 277CA)"):
+            docs.append(("277CA", claim["Claim ID"], claim["Acknowledgment (X12 277CA)"]))
+        remittance = claim.get("Remittance") or {}
+        if remittance.get("ERA (X12 835)"):
+            docs.append(("835", claim["Claim ID"], remittance["ERA (X12 835)"]))
+        if remittance.get("Secondary ERA (X12 835)"):
+            docs.append(("835 secondary", claim["Claim ID"], remittance["Secondary ERA (X12 835)"]))
+    if not docs:
+        return
+    seen = set()
+    with st.container(horizontal=True, gap="small"):
+        for kind, claim_id, text in docs:
+            if (kind, text) in seen:
+                continue
+            seen.add((kind, text))
+            st.download_button(f"{kind} · {claim_id}", data=text, file_name=f"{kind.replace(' ', '_')}_{claim_id}.x12", mime="text/plain",
+                               icon=":material/download:", key=f"rcm_doc_{encounter_id}_{kind}_{claim_id}")
 
 
 def render_claim_lifecycle(record, encounter_id, selected_claims, claims):
@@ -135,14 +209,10 @@ def render_claim_lifecycle(record, encounter_id, selected_claims, claims):
             codes = str(account["Denial_Reasons"]).split(";")
             render_banner("Denied lines: " + ", ".join(codes), " · ".join(f"{code}: {rcm.carc_text().get(code, '')}" for code in codes),
                           tone="danger", icon="&#9888;")
-        events = sorted(
-            ({"at": event.get("at"), "claim": claim["Claim ID"], "event": event.get("event")}
-             for claim in selected_claims for event in claim.get("Lifecycle") or []),
-            key=lambda item: str(item["at"]),
-        )
-        if events:
-            render_html_table(["When", "Claim", "Event"],
-                              [[escape(str(item["at"])), f"<code>{escape(item['claim'])}</code>", escape(str(item["event"]))] for item in events])
+        if account.get("Claim_Status") in {"Ready to submit", "Rejected"} and record:
+            _render_precheck(record, account, selected_claims)
+        _render_ledger(account)
+        _render_documents(selected_claims, encounter_id)
         for claim in selected_claims:
             remittance = claim.get("Remittance") or {}
             if remittance.get("Lines"):
@@ -161,11 +231,15 @@ def render_claim_lifecycle(record, encounter_id, selected_claims, claims):
             st.button("Open Patient A/R", key=f"rcm_open_ar_{encounter_id}", type="primary", on_click=go_to, args=("rcm_ar",))
             return
         can_release = can("RCM Workspace", "Approve")
+        override_key = f"rcm_override_{encounter_id}"
+        if account["Claim_Status"] in {"Ready to submit", "Rejected"}:
+            st.text_input("Override reason (releases a claim the scrubber holds; recorded in the ledger)", key=override_key,
+                          disabled=not can_release, placeholder="Only when the payer has confirmed coverage or an ABN is signed")
         with st.container(horizontal=True, gap="small"):
             st.button(
                 "Submit claims to payer (837)", key=f"rcm_submit_{encounter_id}", type="primary",
                 disabled=not can_release or account["Claim_Status"] not in {"Ready to submit", "Rejected"},
-                on_click=_submit, args=(record, account, selected_claims, claims),
+                on_click=_submit, args=(record, account, selected_claims, claims, override_key),
                 help=None if can_release else "Requires RCM Workspace · Approve.",
             )
             st.button(

@@ -346,9 +346,10 @@ def _create_consultation_record():
 
 
 def _transcribe_audio(audio_bytes):
-    recognizer = sr.Recognizer()
-    with sr.AudioFile(io.BytesIO(audio_bytes)) as source:
-        return recognizer.recognize_google(recognizer.record(source))
+    """Google speech recognition, in pieces of about 12 seconds cut at pauses (complete transcripts for long visits)."""
+    from app.services.transcription_service import transcribe
+
+    return transcribe(audio_bytes)
 
 
 def _process_consultation(transcript=None, audio=None):

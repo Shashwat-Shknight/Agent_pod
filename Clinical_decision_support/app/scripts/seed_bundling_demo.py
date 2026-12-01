@@ -29,7 +29,8 @@ def rows(days_ago: int) -> tuple[dict, list[dict]]:
     }
     claims = [
         {"Claim_ID": f"DEMO-{ENCOUNTER_ID}:{code}", "Patient_ID": PATIENT_ID, "Encounter_ID": ENCOUNTER_ID, "MRN": MRN, "Service_Date": when,
-         "CPT_HCPCS": code, "Description": description, "Units": 1, "Charge_USD": charge, "Allowed_USD": allowed, "Payment_USD": allowed,
+         "CPT_HCPCS": code, "Description": description, "Units": 1, "Charge_USD": charge, "Allowed_USD": allowed,
+         "Contractual_Adjustment_USD": round(charge - allowed, 2), "Payment_USD": allowed,
          "Patient_Balance_USD": 0, "Payer": "Athena Health Insurance", "Claim_Status": "Paid", "Diagnosis_Pointers": "M17.11",
          "Adjustment_Codes": "CO-45", "Currency": "USD", "Source": "NuuCare demo (bundling)"}
         for code, description, charge, allowed in (

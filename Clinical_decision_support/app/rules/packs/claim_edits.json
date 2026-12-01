@@ -1,33 +1,135 @@
 {
   "pack": "claim_edits",
-  "version": "2026.1",
+  "version": "2026.2",
   "effective": "2026-01-01",
   "owner": "Revenue Integrity",
   "sources": [
-    "Sample edits modelled on CMS NCCI procedure-to-procedure and MUE tables and Medicare LCD diagnosis lists; replace with licensed NCCI/MUE quarterly files and payer LCD/NCD policies in production"
+    "Sample edits modelled on CMS NCCI procedure-to-procedure and MUE tables and Medicare LCD diagnosis lists; replace with licensed NCCI/MUE quarterly files and payer LCD/NCD policies in production",
+    "Scrubber edit catalog (NuuCare): stable edit IDs with severity, owner and the CARC each edit prevents; NPI check digit per the CMS NPI standard (Luhn with prefix 80840)"
   ],
   "medical_necessity": {
     "_comment": "CPT/HCPCS -> ICD-10-CM prefixes that support it. A service without a supporting diagnosis is expected to deny (CARC 50).",
-    "83036": ["E10", "E11", "E13", "O24", "R73", "Z13.1"],
-    "82043": ["E10", "E11", "E13", "N18", "I10", "R80"],
-    "82570": ["E10", "E11", "E13", "N18", "I10", "R80"],
-    "84443": ["E03", "E05", "E06", "E07", "R53", "R63", "F32", "F41"],
-    "82607": ["D51", "E53", "G62", "G63", "E11.4", "Z79.84", "R20", "R53"],
-    "82306": ["E55", "M80", "M81", "E21", "N18"],
-    "84153": ["N40", "R97", "Z12.5", "C61"],
-    "93306": ["I50", "R01", "I35", "I34", "R06", "I42", "I11"],
-    "70450": ["R51", "R29", "I63", "S09", "S06", "G45", "R42", "R55"],
-    "70551": ["G43", "R51", "G45", "R42", "G35", "G40"],
-    "73721": ["M23", "S83", "M25.56", "M17"],
-    "78452": ["R07", "I20", "I25"],
-    "95810": ["G47", "R06.83"]
+    "83036": [
+      "E10",
+      "E11",
+      "E13",
+      "O24",
+      "R73",
+      "Z13.1"
+    ],
+    "82043": [
+      "E10",
+      "E11",
+      "E13",
+      "N18",
+      "I10",
+      "R80"
+    ],
+    "82570": [
+      "E10",
+      "E11",
+      "E13",
+      "N18",
+      "I10",
+      "R80"
+    ],
+    "84443": [
+      "E03",
+      "E05",
+      "E06",
+      "E07",
+      "R53",
+      "R63",
+      "F32",
+      "F41"
+    ],
+    "82607": [
+      "D51",
+      "E53",
+      "G62",
+      "G63",
+      "E11.4",
+      "Z79.84",
+      "R20",
+      "R53"
+    ],
+    "82306": [
+      "E55",
+      "M80",
+      "M81",
+      "E21",
+      "N18"
+    ],
+    "84153": [
+      "N40",
+      "R97",
+      "Z12.5",
+      "C61"
+    ],
+    "93306": [
+      "I50",
+      "R01",
+      "I35",
+      "I34",
+      "R06",
+      "I42",
+      "I11"
+    ],
+    "70450": [
+      "R51",
+      "R29",
+      "I63",
+      "S09",
+      "S06",
+      "G45",
+      "R42",
+      "R55"
+    ],
+    "70551": [
+      "G43",
+      "R51",
+      "G45",
+      "R42",
+      "G35",
+      "G40"
+    ],
+    "73721": [
+      "M23",
+      "S83",
+      "M25.56",
+      "M17"
+    ],
+    "78452": [
+      "R07",
+      "I20",
+      "I25"
+    ],
+    "95810": [
+      "G47",
+      "R06.83"
+    ]
   },
   "ncci_pairs": [
-    ["99213", "99214"],
-    ["99213", "99215"],
-    ["99214", "99215"],
-    ["80053", "80048"],
-    ["93000", "93005"]
+    [
+      "99213",
+      "99214"
+    ],
+    [
+      "99213",
+      "99215"
+    ],
+    [
+      "99214",
+      "99215"
+    ],
+    [
+      "80053",
+      "80048"
+    ],
+    [
+      "93000",
+      "93005"
+    ]
   ],
   "mue_limits": {
     "70450": 1,
@@ -39,5 +141,162 @@
     "99213": 1,
     "99214": 1,
     "99215": 1
+  },
+  "scrubber": {
+    "_comment": "Pre-submission edits. severity: error blocks submission (an authorized override with a reason is audited), warning is shown, info explains. Tune severity here without a code change.",
+    "edits": {
+      "ELIG-001": {
+        "title": "Coverage not active on the date of service",
+        "severity": "error",
+        "owner": "Patient access",
+        "root_cause": "Eligibility & registration",
+        "expected_carc": "CO-27",
+        "fix": "Re-run eligibility (270/271), update the coverage, or bill the secondary payer or the patient."
+      },
+      "ELIG-002": {
+        "title": "Member ID missing",
+        "severity": "error",
+        "owner": "Patient access",
+        "root_cause": "Missing or invalid information",
+        "expected_carc": "CO-16",
+        "fix": "Capture the member ID from the insurance card and re-verify eligibility."
+      },
+      "ELIG-003": {
+        "title": "Payer missing",
+        "severity": "error",
+        "owner": "Patient access",
+        "root_cause": "Missing or invalid information",
+        "expected_carc": "CO-16",
+        "fix": "Select the patient's insurance or mark the visit self-pay."
+      },
+      "DEMO-001": {
+        "title": "Patient name or date of birth missing",
+        "severity": "error",
+        "owner": "Patient access",
+        "root_cause": "Missing or invalid information",
+        "expected_carc": "CO-16",
+        "fix": "Complete the patient's demographics in the claim form."
+      },
+      "PROV-001": {
+        "title": "Rendering provider NPI missing or invalid",
+        "severity": "error",
+        "owner": "Credentialing",
+        "root_cause": "Missing or invalid information",
+        "expected_carc": "CO-16",
+        "fix": "Use the provider's 10-digit NPI; the check digit must pass."
+      },
+      "DX-001": {
+        "title": "No diagnosis on the claim",
+        "severity": "error",
+        "owner": "Coding",
+        "root_cause": "Missing or invalid information",
+        "expected_carc": "CO-16",
+        "fix": "Accept at least one ICD-10-CM diagnosis in Coding & HCC."
+      },
+      "DX-002": {
+        "title": "Line points to a diagnosis that is not on the claim",
+        "severity": "error",
+        "owner": "Coding",
+        "root_cause": "Coding",
+        "expected_carc": "CO-16",
+        "fix": "Point the line to a diagnosis that is on the claim (837 HI segment)."
+      },
+      "AUTH-001": {
+        "title": "Prior authorization required but missing",
+        "severity": "error",
+        "owner": "Prior-auth team",
+        "root_cause": "Authorization",
+        "expected_carc": "CO-197",
+        "fix": "Obtain the authorization (278) and attach the approval number before submitting."
+      },
+      "NEC-001": {
+        "title": "Diagnosis does not support medical necessity (LCD/NCD)",
+        "severity": "error",
+        "owner": "Coding & CDI",
+        "root_cause": "Medical necessity",
+        "expected_carc": "CO-50",
+        "fix": "Point the line to a supporting diagnosis documented in the note, or obtain an ABN before billing."
+      },
+      "MUE-001": {
+        "title": "Units exceed the medically unlikely edit (MUE)",
+        "severity": "error",
+        "owner": "Coding",
+        "root_cause": "Bundling & NCCI",
+        "expected_carc": "CO-151",
+        "fix": "Correct the units, or split the units with a documented modifier when the payer allows it."
+      },
+      "DUP-001": {
+        "title": "Possible duplicate of a service already billed",
+        "severity": "error",
+        "owner": "Billing",
+        "root_cause": "Duplicate claim",
+        "expected_carc": "CO-18",
+        "fix": "Check the original claim's status (276/277); send a corrected claim (frequency 7) instead of a new one."
+      },
+      "TF-001": {
+        "title": "Past the payer's timely filing limit",
+        "severity": "error",
+        "owner": "Billing",
+        "root_cause": "Timely filing",
+        "expected_carc": "CO-29",
+        "fix": "Submit only with proof of timely filing; otherwise route for write-off approval."
+      },
+      "TF-002": {
+        "title": "Close to the payer's timely filing limit",
+        "severity": "warning",
+        "owner": "Billing",
+        "root_cause": "Timely filing",
+        "expected_carc": "CO-29",
+        "fix": "Submit today."
+      },
+      "CHG-001": {
+        "title": "Line has no charge",
+        "severity": "error",
+        "owner": "Billing",
+        "root_cause": "Missing or invalid information",
+        "expected_carc": "CO-16",
+        "fix": "Price the line from the charge sheet or remove it."
+      },
+      "CHG-002": {
+        "title": "Claim total does not equal the sum of its lines",
+        "severity": "error",
+        "owner": "Billing",
+        "root_cause": "Missing or invalid information",
+        "expected_carc": "CO-16",
+        "fix": "Regenerate the claim so CLM02 equals the sum of the service lines."
+      },
+      "POS-001": {
+        "title": "Place of service missing on the professional claim",
+        "severity": "warning",
+        "owner": "Billing",
+        "root_cause": "Missing or invalid information",
+        "expected_carc": "CO-16",
+        "fix": "Set the place of service (e.g. 11 office, 22 outpatient hospital)."
+      },
+      "DOC-001": {
+        "title": "Supporting document not attached",
+        "severity": "warning",
+        "owner": "Coding & CDI",
+        "root_cause": "Medical necessity",
+        "expected_carc": "CO-50",
+        "fix": "Attach the result or report; payers may request records before paying."
+      },
+      "CODE-001": {
+        "title": "Code not valid on the date of service",
+        "severity": "error",
+        "owner": "Coding",
+        "root_cause": "Coding",
+        "expected_carc": "CO-16",
+        "fix": "Use the replacement code from the official code set in force on the date of service."
+      },
+      "BUN-001": {
+        "title": "Line bundled by CMS rule",
+        "severity": "info",
+        "owner": "Coding",
+        "root_cause": "Bundling & NCCI",
+        "expected_carc": "CO-97",
+        "fix": "No action: the line is paid inside another service. Add a modifier only if documentation supports it."
+      }
+    }
   }
 }

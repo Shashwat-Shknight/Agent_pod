@@ -1,5 +1,6 @@
-"""Batch claims & denials: generate and submit claims in batches (837), post a batch remittance (835) with
-approvals and denials, then work the denial queue (corrected claim, appeal, write-off)."""
+"""Batch claims & denials: scrub and submit claims in batches (837 -> 277CA), post a batch remittance (835)
+with approvals, denials and underpayments, then work the denial queue (corrected claim, AI-drafted appeal,
+write-off). Every step goes through the claim state machine and is written to the RCM ledger."""
 
 from __future__ import annotations
 
@@ -13,6 +14,9 @@ import requests
 import streamlit as st
 
 from app.db.settings import use_snowflake
+from app.rcm import appeals, carc
+from app.rcm import worklist as rcm_worklist
+from app.rcm.gateway import simulation_mode
 from frontend import denials, rcm, rcm_service
 from frontend.claim_generation_page import (
     _claim_information_defaults,
@@ -31,6 +35,7 @@ from frontend.ui.state import can, current_user, log_action, save_record
 from frontend.views.charge_sheet import render_charge_sheet
 
 FLASH = "rcm_batch_flash"
+PAYER_MODES = {"contract": "Pays per contract", "realistic": "Realistic payer: some services paid below contract"}
 READY = {"Ready to submit", "Rejected"}
 STATUS_TONE = {"Paid": "green", "Accepted": "blue", "Rejected": "red", "Denied": "red", "Partially denied": "amber",
                "Ready to submit": "gray", "Self-pay": "violet"}
@@ -173,8 +178,10 @@ def _flash(kind, message):
     st.session_state[FLASH] = (kind, message)
 
 
-def _submit_batch(selected: list[dict], records: dict):
-    submitted, rejected, problems, corrected, sent_claims = [], [], [], set(), []
+def _submit_batch(selected: list[dict], records: dict, override: str = ""):
+    submitted, rejected, held, problems, corrected, sent_claims = [], [], [], [], set(), []
+    user = current_user()["username"]
+    outcomes = rcm_service.remittance_outcomes()
     for account in selected:
         encounter_id = str(account["Encounter_ID"])
         record = records.get(encounter_id)
@@ -184,7 +191,12 @@ def _submit_batch(selected: list[dict], records: dict):
                 raise ValueError("no claims and no encounter record to generate them from")
             if account.get("Denial_Status") == "Corrected claim sent":
                 corrected.add(encounter_id)
-            posted, updated = rcm_service.submit_claims(account, claims)
+            scrub = (rcm_service.scrub_account(record, record_chart(record), account, claims, actor=user, record_event=True,
+                                               outcomes=outcomes) if record else None)
+            if scrub is not None and not scrub["clean"] and not override.strip():
+                held.append(f"{encounter_id} (" + ", ".join(scrub["blocking"]) + ")")
+                continue
+            posted, updated = rcm_service.submit_claims(account, claims, actor=user, scrub=scrub, override_reason=override)
             _persist_claims(updated)
             sent_claims += updated
             (rejected if posted["Claim_Status"] == "Rejected" else submitted).append(encounter_id)
@@ -195,10 +207,14 @@ def _submit_batch(selected: list[dict], records: dict):
             problems.append(f"{encounter_id}: {backend_error_message(error)}")
     if sent_claims:
         st.session_state["rcm_batch_837"] = batch_837(sent_claims, corrected)
-    log_action("claim.batch_submit", f"{len(submitted)} accepted, {len(rejected)} rejected, {len(problems)} failed")
+    log_action("claim.batch_submit", f"{len(submitted)} accepted, {len(rejected)} rejected, {len(held)} held by scrubber, "
+                                     f"{len(problems)} failed" + (f" · override: {override.strip()}" if override.strip() else ""))
     refresh_ehr_cache()
     message = f"Batch sent: {len(submitted)} accepted by the payer (277CA)" + (f", {len(rejected)} rejected" if rejected else "")
-    _flash("error" if problems and not submitted else "success", message + (" · Not sent: " + "; ".join(problems) if problems else ""))
+    if held:
+        message += f" · Held by the scrubber (fix, or give an override reason): {'; '.join(held)}"
+    tone = "error" if (problems or held) and not submitted else "warning" if held or problems else "success"
+    _flash(tone, message + (" · Not sent: " + "; ".join(problems) if problems else ""))
 
 
 def _remit_batch(selected: list[dict], records: dict):
@@ -211,7 +227,9 @@ def _remit_batch(selected: list[dict], records: dict):
             continue
         try:
             claims = _claims_for(encounter_id)
-            posted, updated, adjudication = rcm_service.post_remittance(record, record_chart(record), account, claims)
+            posted, updated, adjudication = rcm_service.post_remittance(
+                record, record_chart(record), account, claims, actor=current_user()["username"],
+                mode=st.session_state.get("rcm_payer_mode"))
             _persist_claims(updated)
             if posted["Claim_Status"] in {"Denied", "Partially denied"}:
                 posted = denials.add_history(posted, "Denied by payer (835)",
@@ -229,10 +247,14 @@ def _remit_batch(selected: list[dict], records: dict):
             problems.append(f"{encounter_id}: {backend_error_message(error)}")
     st.session_state["rcm_batch_835"] = results
     approved = sum(1 for r in results if r["account"]["Claim_Status"] == "Paid")
-    log_action("claim.batch_remittance", f"{len(results)} posted, {approved} approved, {len(results) - approved} with denials")
+    underpaid = sum(r["adjudication"].get("underpaid", 0.0) for r in results)
+    log_action("claim.batch_remittance", f"{len(results)} posted, {approved} approved, {len(results) - approved} with denials"
+                                         + (f", ${underpaid:,.2f} underpaid" if underpaid else ""))
     refresh_ehr_cache()
     _flash("success" if results else "error",
-           f"835 batch posted: {approved} approved, {len(results) - approved} with denials" + (" · " + "; ".join(problems) if problems else ""))
+           f"835 batch posted: {approved} approved, {len(results) - approved} with denials"
+           + (f" · ${underpaid:,.2f} paid below contract (see Payment integrity)" if underpaid else "")
+           + (" · " + "; ".join(problems) if problems else ""))
 
 
 def _correct(account, record, auth_number, supporting_dx):
@@ -247,8 +269,9 @@ def _correct(account, record, auth_number, supporting_dx):
     try:
         generate_claims_for(record)
         row = denials.add_history(account, "Corrected claim (frequency 7)", "; ".join(changes), user)
-        row.update({"Claim_Status": "Ready to submit", "Denial_Status": "Corrected claim sent", "Claim_Frequency_Code": "7"})
-        rcm_service.save_account(rcm.refresh_account(row))
+        row["Claim_Frequency_Code"] = "7"
+        rcm_service.record_event(row, "corrected_claim", actor=user, detail="; ".join(changes), before=account,
+                                 payload={"changes": changes, "frequency": "7"})
     except (RuntimeError, requests.exceptions.RequestException, ValueError) as error:
         _flash("error", f"Corrected claim not saved: {backend_error_message(error)}")
         return
@@ -257,28 +280,41 @@ def _correct(account, record, auth_number, supporting_dx):
     _flash("success", f"Corrected claim ready for {account['Account_ID']}: submit it with the next batch (tab 1).")
 
 
+def _letter_source(key: str, letter: str) -> tuple[str, bool]:
+    draft = st.session_state.get(f"den_draft_{key}") or {}
+    if not draft:
+        return "Written by the biller", False
+    if letter.strip() == str(draft.get("letter") or "").strip():
+        return draft.get("source", "Draft"), bool((draft.get("guard") or {}).get("ok"))
+    return f"{draft.get('source', 'Draft')}, edited by the biller", bool((draft.get("guard") or {}).get("ok"))
+
+
 def _appeal(account, record, auth_number, supporting_dx, letter, corrected_info):
     user = current_user()["username"]
+    key = re.sub(r"[^A-Za-z0-9]", "_", str(account["Encounter_ID"]))
+    source, fact_checked = _letter_source(key, letter)
     lines = (record.get("bill_estimate") or {}).get("claim_lines") or []
     outcome, explanation = denials.appeal_outcome(account, lines, auth_number=auth_number, supporting_dx=supporting_dx,
                                                   corrected_info=corrected_info)
-    row = denials.add_history(account, "Appeal filed", letter.strip()[:400] or "Appeal letter attached", user)
+    row = denials.add_history(account, "Appeal filed", f"[{source}] " + (letter.strip()[:380] or "Appeal letter attached"), user)
     try:
+        row = rcm_service.record_event(row, "appeal_filed", actor=user, detail=letter.strip()[:200], save=False, payload={
+            "letter_source": source, "fact_checked": fact_checked, "codes": denials.reasons(account), "letter_chars": len(letter.strip())})
         if outcome == "Overturned":
             fixed, changes = denials.correct_lines(lines, auth_number=auth_number, supporting_dx=supporting_dx)
             record["bill_estimate"]["claim_lines"] = fixed
             save_record(record)
             claims = generate_claims_for(record)
-            row["Claim_Status"] = "Accepted"  # the appeal decision arrives as a new 835
-            posted, updated, _ = rcm_service.post_remittance(record, record_chart(record), row, claims)
+            # The appeal decision arrives as a new 835: back to Accepted, then the remittance is posted.
+            row = rcm_service.record_event(row, "appeal_overturned", actor="payer (appeal decision)", detail=explanation, save=False)
+            posted, updated, _ = rcm_service.post_remittance(record, record_chart(record), row, claims, actor=user,
+                                                             mode=st.session_state.get("rcm_payer_mode"))
             _persist_claims(updated)
             posted = denials.add_history({**posted, "Denial_History": row["Denial_History"]}, "Appeal overturned", explanation, user)
-            posted["Denial_Status"] = "Overturned" if posted["Claim_Status"] == "Paid" else denials.OPEN
             rcm_service.save_account(posted)
         else:
             row = denials.add_history(row, "Appeal upheld", explanation, user)
-            row["Denial_Status"] = "Upheld"
-            rcm_service.save_account(row)
+            rcm_service.record_event(row, "appeal_upheld", actor="payer (appeal decision)", detail=explanation)
     except (RuntimeError, requests.exceptions.RequestException, ValueError) as error:
         _flash("error", f"Appeal not recorded: {backend_error_message(error)}")
         return
@@ -288,14 +324,67 @@ def _appeal(account, record, auth_number, supporting_dx, letter, corrected_info)
 
 
 def _write_off(account, reason):
+    user = current_user()["username"]
     try:
-        rcm_service.save_account(denials.write_off(account, reason, current_user()["username"]))
+        row = denials.write_off(account, reason, user)
+        rcm_service.record_event(row, "written_off", actor=user, detail=reason, before=account,
+                                 payload={"amount": row.get("Write_Off_Amount"), "reason": reason})
     except (RuntimeError, requests.exceptions.RequestException, ValueError) as error:
         _flash("error", f"Write-off not saved: {backend_error_message(error)}")
         return
     log_action("denial.write_off", f"{account['Account_ID']}: {reason}")
     refresh_ehr_cache()
     _flash("success", f"{account['Account_ID']} written off ({reason}).")
+
+
+def _draft_appeal(account, record, key):
+    """AI appeal letter from the fact sheet; the guard decides whether the AI text or the template is shown."""
+    klass = rcm.payer_class({"Payer_Name": account.get("Payer"), "Plan_Type": account.get("Plan_Type")})
+    facts = appeals.fact_sheet(
+        account=account, denied_lines=denials.denied_lines(record, account), record=record,
+        member_id=str(((record.get("bill_estimate") or {}).get("coverage") or {}).get("Member_ID") or ""),
+        auth_number=str(st.session_state.get(f"den_auth_{key}") or ""), supporting_dx=str(st.session_state.get(f"den_dx_{key}") or ""),
+        payer_class=klass)
+    result = appeals.draft(facts, payer=str(account.get("Payer") or ""))
+    st.session_state[f"den_draft_{key}"] = result
+    st.session_state[f"den_letter_{key}"] = result["letter"]
+    log_action("denial.appeal_draft", f"{account['Account_ID']}: {result['source']}" + (f" ({result['problem']})" if result["problem"] else ""))
+
+
+def _scrub_preview(accounts, records):
+    """Scrubber + denial-risk result per account (not logged; logging happens at submission)."""
+    outcomes = rcm_service.remittance_outcomes()
+    rows = []
+    for account in accounts:
+        record = records.get(str(account["Encounter_ID"]))
+        if not record:
+            rows.append((account, None))
+            continue
+        try:
+            rows.append((account, rcm_service.scrub_account(record, record_chart(record), account,
+                                                            _claims_for(str(account["Encounter_ID"])), outcomes=outcomes)))
+        except (RuntimeError, requests.exceptions.RequestException, ValueError):
+            rows.append((account, None))
+    return rows
+
+
+def _render_scrub_table(checks):
+    def finding_text(scrub):
+        top = next((item for item in scrub["findings"] if item["severity"] in {"error", "warning"}), None)
+        return escape(f"{top['edit']} {top['title']}: {top['message']}"[:160]) if top else "No issues"
+
+    render_html_table(
+        ["Encounter", "Scrubber", "Denial risk", "Top finding", "Owner"],
+        [[f"<code>{escape(str(account['Encounter_ID']))}</code>",
+          (badge("No record", "gray") if scrub is None else badge("Clean", "green") if scrub["clean"] and not scrub["warnings"]
+           else badge(f"{scrub['warnings']} warning(s)", "amber") if scrub["clean"] else badge(f"{scrub['errors']} error(s) · held", "red")),
+          "—" if scrub is None else badge(f"{scrub['risk']['band']} {scrub['risk']['probability']:.0%}",
+                                          {"Low": "green", "Medium": "amber", "High": "red"}.get(scrub["risk"]["band"], "gray")),
+          "—" if scrub is None else finding_text(scrub),
+          "—" if scrub is None else escape(next((item["owner"] for item in scrub["findings"] if item["severity"] == "error"), "") or "—")]
+         for account, scrub in checks],
+        ["blocked" if scrub is not None and not scrub["clean"] else "" for _, scrub in checks],
+    )
 
 
 # ------------------------------------------------------------------ page
@@ -363,9 +452,16 @@ def show_rcm_batch():
             else:
                 options = _account_table(ready, records, "submit")
                 chosen = st.multiselect("Select claims for this batch", list(options), default=list(options), key="rcm_batch_submit_pick")
+                if chosen:
+                    st.markdown('<div class="nc-label" style="margin-top:.6rem">Pre-submission check · scrubber edits and '
+                                'denial risk (errors hold the claim)</div>', unsafe_allow_html=True)
+                    _render_scrub_table(_scrub_preview([options[label] for label in chosen], records))
+                override = st.text_input("Override reason (releases claims the scrubber holds; recorded in the ledger)",
+                                         key="rcm_batch_override", disabled=not can_release,
+                                         placeholder="e.g. ABN signed; payer confirmed coverage by phone, ref 12345")
                 st.button(f"Submit batch of {len(chosen)} (837)", type="primary", key="rcm_batch_submit",
                           disabled=not chosen or not can_release, on_click=_submit_batch,
-                          args=([options[label] for label in chosen], records),
+                          args=([options[label] for label in chosen], records, override),
                           help=None if can_release else "Requires RCM Workspace · Approve.")
             if st.session_state.get("rcm_batch_837"):
                 st.download_button("Download last 837 batch file (X12, test indicator T)", data=st.session_state["rcm_batch_837"],
@@ -382,6 +478,9 @@ def show_rcm_batch():
                 st.caption("No accepted claims are waiting for a remittance.")
             else:
                 options = _account_table(awaiting, records, "remit", show_claims=True)
+                st.session_state.setdefault("rcm_payer_mode", simulation_mode())
+                st.radio("Simulated payer behaviour", list(PAYER_MODES), format_func=PAYER_MODES.get, key="rcm_payer_mode",
+                         horizontal=True, help="Demo only. A real clearinghouse sends the payer's actual 835; posting reads it the same way.")
                 chosen = st.multiselect("Select claims to post", list(options), default=list(options), key="rcm_batch_remit_pick")
                 st.button(f"Post 835 remittance for {len(chosen)}", type="primary", key="rcm_batch_remit",
                           disabled=not chosen or not can_release, on_click=_remit_batch,
@@ -408,9 +507,24 @@ def show_rcm_batch():
                      for r in results for line in r["adjudication"]["lines"]],
                     ["blocked" if line["denied"] else "" for r in results for line in r["adjudication"]["lines"]],
                 )
-                st.download_button("Download 835 summary (CSV)", data=remittance_csv(results),
-                                   file_name=f"835_summary_{datetime.now():%Y%m%d_%H%M}.csv", mime="text/csv",
-                                   icon=":material/download:", key="rcm_batch_835_dl")
+                variances = [(r["account"]["Account_ID"], item) for r in results for item in r["adjudication"].get("variances") or []]
+                if variances:
+                    render_banner(f"Payment integrity: {len(variances)} line(s) paid below contract",
+                                  f"${sum(r['adjudication'].get('underpaid', 0.0) for r in results):,.2f} allowed below the contracted "
+                                  "rate. Each one is in the RCM Command Center work queue as an underpayment to dispute.",
+                                  tone="warn", icon="&#9888;")
+                    render_html_table(["Account", "CPT", "Contract allowed", "Paid allowed", "Variance", "Payer paid vs expected", "Action"],
+                                      [[f"<code>{escape(account_id)}</code>", f"<code>{escape(item['code'])}</code>",
+                                        _money(item["expected_allowed"]), _money(item["paid_allowed"]), _money(item["variance"]),
+                                        f"{_money(item['paid'])} vs {_money(item['expected_paid'])}", escape(item["action"])]
+                                       for account_id, item in variances])
+                eras = "\n".join(r["adjudication"].get("era", {}).get(part, "") for r in results for part in ("primary", "secondary"))
+                with st.container(horizontal=True, gap="small"):
+                    st.download_button("Download 835 summary (CSV)", data=remittance_csv(results),
+                                       file_name=f"835_summary_{datetime.now():%Y%m%d_%H%M}.csv", mime="text/csv",
+                                       icon=":material/download:", key="rcm_batch_835_dl")
+                    st.download_button("Download 835 ERA files (X12)", data=eras, file_name=f"835_era_{datetime.now():%Y%m%d_%H%M}.x12",
+                                       mime="text/plain", icon=":material/download:", key="rcm_batch_era_dl", disabled=not eras.strip())
 
     with denial_tab:
         render_banner("How the queue works",
@@ -419,6 +533,7 @@ def show_rcm_batch():
                       icon="&#9432;")
         if not queue:
             st.caption("No open denials.")
+        learned = rcm_worklist.overturn_odds(rcm_service.ledger_events())
         for account in queue:
             encounter_id = str(account["Encounter_ID"])
             record = records.get(encounter_id)
@@ -427,7 +542,17 @@ def show_rcm_batch():
                              f"{', '.join(codes)} · denied {_money(account.get('Denied_Amount'))}", expanded=len(queue) <= 3):
                 st.markdown('<div class="nc-badge-row">' + "".join(badge(f"{c}: {rcm.carc_text().get(c, '')}", "red") for c in codes)
                             + badge(denials.denial_status(account), "amber") + "</div>", unsafe_allow_html=True)
-                st.caption(f"Next best action: {account.get('Recommended_Action')}")
+                klass = rcm.payer_class({"Payer_Name": account.get("Payer"), "Plan_Type": account.get("Plan_Type")})
+                cause = carc.primary_root_cause(codes) or "Missing or invalid information"
+                remitted = rcm.parse_date(account.get("Insurance_Adjudication_Date"))
+                deadline = carc.appeal_deadline(klass, remitted) if remitted else None
+                info = carc.describe(codes[0]) if codes else {}
+                st.caption(" · ".join(part for part in (
+                    f"Root cause: {cause}", f"owner: {info.get('owner') or 'Billing'}",
+                    f"appeal by {deadline:%d %b %Y} ({(deadline - datetime.now().date()).days} days left, {klass})" if deadline else "",
+                    f"recovery odds {learned.get(cause, info.get('overturn_prior', 0.3)):.0%} (learned from this hospital's appeals)",
+                    f"prevention: {info.get('prevention')}" if info.get("prevention") else "") if part))
+                st.caption(f"Next best action: {info.get('action') or account.get('Recommended_Action')}")
                 lines = denials.denied_lines(record, account)
                 if lines:
                     render_html_table(["CPT", "Service", "Charge", "Reason", "Diagnosis pointers", "Supports it"],
@@ -443,7 +568,21 @@ def show_rcm_batch():
                 support = st.selectbox("Supporting diagnosis on the claim (CO-50)", [""] + dx_on_claim, key=f"den_dx_{key}",
                                        disabled="CO-50" not in codes) if "CO-50" in codes else ""
                 info = st.text_input("Corrected claim information (CO-16)", key=f"den_info_{key}") if "CO-16" in codes else ""
-                letter = st.text_area("Appeal letter / notes", key=f"den_letter_{key}", height=80,
+                st.button("Draft appeal letter with AI (fact-checked)", key=f"den_ai_{key}", icon=":material/auto_awesome:",
+                          disabled=not record or not can_release, on_click=_draft_appeal, args=(account, record, key),
+                          help="Drafts only from the claim, the denial, the signed note, the order and the policy on file; "
+                               "a guard rejects any code, amount, date or regulation that is not in those facts.")
+                draft = st.session_state.get(f"den_draft_{key}")
+                if draft:
+                    guard = draft.get("guard") or {}
+                    render_banner(
+                        f"{draft['source']} · {len(guard.get('citations') or [])} of {len(draft['facts'])} facts cited",
+                        draft.get("problem") or "Every code, amount and date in the letter appears in the fact sheet. Review it before filing.",
+                        tone="ok" if draft.get("ai") else "warn", icon="&#10003;" if draft.get("ai") else "&#9432;")
+                    with st.expander(f"Fact sheet the letter may use ({len(draft['facts'])} facts)"):
+                        render_html_table(["Fact", "Statement", "Source"],
+                                          [[escape(fact["id"]), escape(fact["text"]), escape(fact["source"])] for fact in draft["facts"]])
+                letter = st.text_area("Appeal letter / notes", key=f"den_letter_{key}", height=260 if draft else 80,
                                       placeholder="Clinical rationale and the evidence attached")
                 reason = st.selectbox("Write-off reason", ["", *denials.WRITE_OFF_REASONS], key=f"den_wo_{key}")
                 with st.container(horizontal=True, gap="small"):

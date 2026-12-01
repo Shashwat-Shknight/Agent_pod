@@ -42,7 +42,11 @@ from frontend.ui.data import (
     refresh_ehr_cache,
 )
 from frontend.ui.shell import render_page
+from app.rcm import pricing as rcm_pricing
+from app.rcm import risk as rcm_risk
+from app.rcm import scrubber as rcm_scrubber
 from frontend.views.charge_sheet import render_charge_sheet
+from frontend.views.pricing_card import render_pricing_card, selectable
 from frontend.views.history_panel import history_for, render_account_history
 from frontend.ui.state import can, current_user, go_to, log_action, open_record, save_record
 from frontend.views.coding import (
@@ -557,6 +561,129 @@ def _render_expected_reimbursement(record, benefits, expected, collect_key, seco
         )
 
 
+@st.cache_data(ttl=120, show_spinner=False)
+def _remittance_outcomes():
+    return rcm_service.remittance_outcomes()
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def _remittance_lines():
+    return rcm_service.remittance_lines()
+
+
+def _patient_age(chart, record):
+    """Age on the date of service (package age bands), or None when the chart has no date of birth."""
+    born = rcm.parse_date(str(((chart or {}).get("patient") or {}).get("DOB") or "").split("T")[0])
+    if not born:
+        return None
+    served = rcm_service.service_date(record)
+    return served.year - born.year - ((served.month, served.day) < (born.month, born.day))
+
+
+def _package_history(record, records):
+    """Packages already sold to this patient on other encounters (frequency rule PRC-004)."""
+    patient = str(record.get("ehr_patient_id") or "")
+    sold = []
+    for other in records or []:
+        if not patient or other.get("id") == record.get("id") or str(other.get("ehr_patient_id") or "") != patient:
+            continue
+        chosen = ((other.get("bill_estimate") or {}).get("pricing") or {}).get("packages") or []
+        sold += [{"package": package_id, "date": rcm_service.service_date(other)} for package_id in chosen]
+    return sold
+
+
+def _pricing(record, chart, records, lines, benefits, secondary, encounter_type, dx_codes, history):
+    """Item vs package comparison for this encounter (None when pricing data is unavailable)."""
+    try:
+        return rcm_pricing.compare(
+            lines, benefits=benefits, service_date=rcm_service.service_date(record), setting=encounter_type,
+            age=_patient_age(chart, record), secondary=secondary, primary_dx=dx_codes[0] if dx_codes else "",
+            fap_eligible=bool(record.get("fap_eligible")), package_history=_package_history(record, records), history=history,
+            remittances=_remittance_lines())
+    except (RuntimeError, ValueError, KeyError, TypeError) as error:
+        st.session_state["pricing_error"] = str(error)
+        return None
+
+
+def _pricing_choice(record, result):
+    """The option this encounter is billed as: the saved choice when still offered (an election only once confirmed),
+    otherwise the recommendation."""
+    if not result:
+        return None
+    saved = record.get("pricing_choice") or {}
+    if saved.get("option") not in {option["id"] for option in selectable(result)}:
+        return result["recommended"]
+    if rcm_pricing.option_by_id(result, saved["option"])["requires_election"] and not saved.get("attested"):
+        return result["recommended"]
+    return saved["option"]
+
+
+def _save_pricing_choice(record, option_id):
+    previous = (record.get("pricing_choice") or {}).get("option")
+    record["pricing_choice"] = {"option": option_id, "attested": False, "by": current_user()["username"],
+                                "at": datetime.now().strftime("%d %b %Y %H:%M")}
+    save_record(record)
+    if option_id != previous:
+        log_action("claim.pricing_choice", f"{record.get('id')}: {option_id}")
+
+
+def _save_pricing_attest(record, attested):
+    choice = dict(record.get("pricing_choice") or {})
+    choice.update(attested=bool(attested), attested_by=current_user()["username"], attested_at=datetime.now().strftime("%d %b %Y %H:%M"))
+    record["pricing_choice"] = choice
+    save_record(record)
+    log_action("claim.self_pay_election", f"{record.get('id')}: {choice.get('option')} attested={bool(attested)}")
+
+
+def _save_fap(record, eligible):
+    record["fap_eligible"] = bool(eligible)
+    save_record(record)
+    log_action("claim.financial_assistance", f"{record.get('id')}: FAP eligible={bool(eligible)}")
+
+
+def _precheck(record, chart, lines, benefits, dx_codes):
+    """Scrubber + denial-risk preview before the claim is released (the same edits gate submission later)."""
+    encounter_id = str(record.get("ehr_encounter_id") or record.get("id") or "")
+    account = {"Account_ID": encounter_id, "Encounter_ID": encounter_id, "Patient_ID": str(record.get("ehr_patient_id") or ""),
+               "Service_Date": rcm_service.service_date(record).isoformat(), "Payer": benefits.get("payer"),
+               "Claim_Status": str((record.get("rcm_account") or {}).get("status") or "")}
+    try:
+        result = rcm_scrubber.scrub(account=account, lines=lines, benefits=benefits, dx_codes=dx_codes,
+                                    history=rcm_service.billing_history(chart))
+        result["risk"] = rcm_risk.score(lines=lines, findings=result["findings"], payer_class=benefits.get("payer_class", "Commercial"),
+                                        payer=benefits.get("payer", ""), outcomes=_remittance_outcomes())
+    except (RuntimeError, requests.exceptions.RequestException, ValueError, KeyError):
+        return None
+    return result
+
+
+def _render_precheck(precheck):
+    if not precheck:
+        return
+    risk = precheck["risk"]
+    issues = [item for item in precheck["findings"] if item["severity"] in {"error", "warning"}]
+    with st.container(border=True):
+        card_title("Denial prevention", "Scrubber edits and denial risk before release · errors hold the claim at submission",
+                   trailing=badge(f"Risk {risk['band']} {risk['probability']:.0%}" if risk["band"] != "None" else "No payer",
+                                  {"Low": "green", "Medium": "amber", "High": "red"}.get(risk["band"], "gray")))
+        render_tiles([
+            ("Scrubber", "Clean" if precheck["clean"] and not precheck["warnings"] else
+             f"{precheck['errors']} error(s) · {precheck['warnings']} warning(s)"),
+            ("Denial risk", f"{risk['probability']:.0%}"),
+            ("Charges at risk", f"${risk['expected_denied']:,.2f}"),
+            ("Main driver", (risk["factors"][0]["factor"] if risk["factors"] else "Payer baseline")[:60]),
+        ])
+        if issues:
+            render_html_table(["Edit", "Severity", "Code", "Finding", "How to fix", "Owner", "Prevents"],
+                              [[f"<code>{escape(item['edit'])}</code>",
+                                badge(item["severity"].upper(), "red" if item["severity"] == "error" else "amber"),
+                                escape(item["code"] or "claim"), escape(item["message"]), escape(item["fix"]), escape(item["owner"]),
+                                f"<code>{escape(item['expected_carc'])}</code>"] for item in issues],
+                              ["blocked" if item["severity"] == "error" else "" for item in issues])
+        else:
+            st.caption("No scrubber errors or warnings: this claim is expected to pass the clearinghouse and the payer's edits.")
+
+
 def show_billing():
     render_page("billing")
     records = st.session_state.records
@@ -608,10 +735,11 @@ def show_billing():
     benefits = rcm_service.encounter_benefits(record, rcm_chart, _benefit_rows())
     secondary = rcm_service.encounter_secondary_benefits(record, rcm_chart)
     # CMS bundling (NCCI, global surgery, panels, TEAM, 3-day window, OPPS packaging, case rates) before adjudication.
+    service_history = bundling.history_from(rcm_chart, records, record)
     bundle_plan = bundling.evaluate(
         lines_for_claim, service_date=rcm_service.service_date(record), encounter_type=encounter_type,
         payer_class=benefits["payer_class"], payer_name=benefits["payer"], dx_codes=dx_codes,
-        history=bundling.history_from(rcm_chart, records, record), modifiers=record.get("bundling_modifiers") or {},
+        history=service_history, modifiers=record.get("bundling_modifiers") or {},
     ) if lines_for_claim else None
     if bundle_plan:
         lines_for_claim = bundle_plan["lines"]
@@ -619,7 +747,15 @@ def show_billing():
             priced_rows = bundling.rebundle_rows(priced_rows, bundle_plan["replacements"])
             bill_rows = bundling.rebundle_rows(bill_rows, bundle_plan["replacements"])
             bill_total = round(sum(rcm._number(row.get("Gross Charge")) for row in bill_rows), 2)
+    # Smart bundled billing: item vs package price, billed as the lowest compliant option unless the biller chose another.
+    pricing_result = _pricing(record, rcm_chart, records, lines_for_claim, benefits, secondary, encounter_type, dx_codes,
+                              service_history) if lines_for_claim else None
+    pricing_option = _pricing_choice(record, pricing_result)
+    if pricing_result:
+        lines_for_claim, benefits, secondary = rcm_pricing.apply(pricing_result, pricing_option, lines_for_claim, benefits, secondary)
+    election = bool(pricing_result) and rcm_pricing.option_by_id(pricing_result, pricing_option)["kind"] == "election"
     expected = rcm_service.adjudicate_lines(lines_for_claim, benefits, dx_codes, secondary) if lines_for_claim else None
+    precheck = _precheck(record, rcm_chart, lines_for_claim, benefits, dx_codes) if lines_for_claim else None
     collect_key = f"billing_collect_{record.get('id')}"
     if expected and expected["denied_lines"]:
         exceptions = exceptions + [
@@ -676,7 +812,11 @@ def show_billing():
             "unpriced_codes": unpriced,
             "rcm_exceptions": exceptions,
         }
-        coverage = rcm_service.primary_coverage(rcm_chart) if rcm_chart else {}
+        # A patient election (pay in full, plan not billed) keeps the coverage off the claim (45 CFR 164.522(a)(1)(vi)).
+        coverage = {} if election else (rcm_service.primary_coverage(rcm_chart) if rcm_chart else {})
+        pricing_choice = rcm_pricing.selection(
+            pricing_result, pricing_option, actor=current_user()["username"],
+            attested=bool((record.get("pricing_choice") or {}).get("attested"))) if pricing_result else None
         estimate.update({
             "claim_lines": lines_for_claim,
             "diagnosis_codes": dx_codes,
@@ -687,6 +827,7 @@ def show_billing():
                                    "Member_ID": secondary["member_id"], "Payer_Class": secondary["payer_class"]} if secondary else None,
             "expected": {"totals": expected["totals"], "status": expected["status"]} if expected else None,
             "bundling": _bundle_summary(bundle_plan),
+            "pricing": pricing_choice,
         })
         st.session_state.estimated_hospital_bill = estimate
         # Saved with the encounter so Claim Generation finds it in any later session.
@@ -696,6 +837,7 @@ def show_billing():
                 account = rcm_service.save_send_to_rcm(
                     record, rcm_chart, benefits, expected,
                     collected_at_visit=float(st.session_state.get(collect_key) or 0.0),
+                    actor=current_user()["username"], pricing_choice=pricing_choice,
                 )
                 record["rcm_account"] = {
                     "account_id": account["Account_ID"],
@@ -718,6 +860,8 @@ def show_billing():
         # The released bill is archived as a PDF in the database (BILLING.BILL_DOCUMENTS).
         archive_pdf("DRAFT_BILL", bill_pdf_name, bill_pdf_bytes(export, record), **bill_archive_details)
         detail = f"{record.get('id')}: {', '.join(selected_codes)} · ${bill_total:,.2f}"
+        if pricing_choice:
+            detail += f" · priced as {pricing_choice['label']}"
         if exceptions:
             detail += " · exceptions: " + "; ".join(item["check"] for item in exceptions)
         log_action("claim.send_with_exceptions" if exceptions else "claim.send", detail)
@@ -919,7 +1063,17 @@ def show_billing():
                 )
             st.caption(BILLING_NOTICE)
         _render_bundling(record, bundle_plan)
+        editable = can("RCM Workspace", "Edit") and not (record.get("rcm_account") or {}).get("status") in {
+            "Submitted", "Accepted", "Paid", "Partially denied", "Denied"}
+        render_pricing_card(
+            pricing_result, key=f"pricing_{record.get('id')}", chosen=(record.get("pricing_choice") or {}).get("option") or pricing_option,
+            on_choose=lambda option_id: _save_pricing_choice(record, option_id),
+            attested=bool((record.get("pricing_choice") or {}).get("attested")),
+            on_attest=lambda value: _save_pricing_attest(record, value), editable=editable, patient=str(record.get("name") or ""),
+            fap=bool(record.get("fap_eligible")), on_fap=lambda value: _save_fap(record, value),
+        )
         _render_expected_reimbursement(record, benefits, expected, collect_key, secondary)
+        _render_precheck(precheck)
         if chart:
             render_account_history(history_for(chart, record))
         _render_archived_bills(record)

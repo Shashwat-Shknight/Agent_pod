@@ -1,0 +1,105 @@
+{
+  "pack": "rcm_denials",
+  "version": "2026.1",
+  "effective": "2026-01-01",
+  "owner": "Revenue Integrity",
+  "sources": [
+    "X12 Claim Adjustment Reason Codes (CARC) and Remittance Advice Remark Codes (RARC) code lists (x12.org); descriptions below are abbreviated",
+    "42 CFR 424.44: Medicare claims must be filed within 12 months of the date of service",
+    "42 CFR 405.942: Medicare redetermination requests are due within 120 days of receiving the initial determination",
+    "42 CFR 422.582: Medicare Advantage reconsideration requests are due within 65 days of the organization determination",
+    "42 CFR 447.45(d): Medicaid claims are due within 12 months of the date of service (state rules may be shorter)",
+    "29 CFR 2560.503-1(h)(3)(i): ERISA group health plans allow at least 180 days to appeal an adverse benefit determination",
+    "32 CFR 199.7(d): TRICARE claims are due within 1 year of the date of service",
+    "Commercial, Medicaid-state, workers' compensation and contract-specific limits vary: the values here are typical defaults for the demo; load payer contracts in production",
+    "Risk-model priors and overturn rates are planning assumptions (synthetic); the models re-estimate them from this hospital's own remittance and appeal history in the RCM ledger"
+  ],
+  "group_codes": {
+    "CO": "Contractual obligation: the provider cannot bill the patient",
+    "PR": "Patient responsibility",
+    "OA": "Other adjustment",
+    "PI": "Payer-initiated reduction",
+    "CR": "Correction or reversal of a prior claim"
+  },
+  "root_causes": {
+    "Eligibility & registration": {"owner": "Patient access", "preventable": true, "prevention": "Run a 270/271 eligibility check at scheduling and at check-in; capture every active coverage in COB order."},
+    "Authorization": {"owner": "Prior-auth team", "preventable": true, "prevention": "Check the payer's prior-auth list at order entry and attach the 278 approval number before the service."},
+    "Medical necessity": {"owner": "Coding & CDI", "preventable": true, "prevention": "Check LCD/NCD diagnosis support when ordering and document the clinical indication in the note."},
+    "Coding": {"owner": "Coding", "preventable": true, "prevention": "Validate code, modifier and diagnosis pairing in the scrubber before the claim leaves."},
+    "Missing or invalid information": {"owner": "Billing", "preventable": true, "prevention": "Front-end scrubber edits for NPI, member ID, demographics and diagnosis pointers."},
+    "Bundling & NCCI": {"owner": "Coding", "preventable": true, "prevention": "Apply NCCI PTP, MUE and global-surgery rules before release; use modifiers only when documentation supports them."},
+    "Duplicate claim": {"owner": "Billing", "preventable": true, "prevention": "Check claim status (276/277) before resubmitting; use frequency code 7 for corrections."},
+    "Timely filing": {"owner": "Billing", "preventable": true, "prevention": "Work the unbilled queue daily; submit well inside each payer's filing limit."},
+    "Coordination of benefits": {"owner": "Patient access", "preventable": true, "prevention": "Confirm COB order at registration; bill the primary first and attach its 835 to the secondary claim."},
+    "Non-covered service": {"owner": "Patient access", "preventable": false, "prevention": "Give an Advance Beneficiary Notice (ABN) or a cost estimate before a likely non-covered service."},
+    "Provider enrollment": {"owner": "Credentialing", "preventable": true, "prevention": "Keep payer enrollment and credentialing current for every rendering provider."}
+  },
+  "carc": {
+    "CO-4":   {"text": "Procedure code is inconsistent with the modifier used, or a required modifier is missing", "root_cause": "Coding", "denial": true, "overturn_prior": 0.75, "rework": "corrected_claim", "action": "Fix the modifier and send a corrected claim (frequency 7)."},
+    "CO-11":  {"text": "Diagnosis is inconsistent with the procedure", "root_cause": "Coding", "denial": true, "overturn_prior": 0.7, "rework": "corrected_claim", "action": "Point the line to the diagnosis that supports it and send a corrected claim."},
+    "CO-16":  {"text": "Claim lacks information or has submission/billing errors", "root_cause": "Missing or invalid information", "denial": true, "overturn_prior": 0.85, "rework": "corrected_claim", "action": "Supply the missing information named in the remark code and resubmit."},
+    "CO-18":  {"text": "Exact duplicate claim/service", "root_cause": "Duplicate claim", "denial": true, "overturn_prior": 0.05, "rework": "write_off", "action": "Confirm the original claim was paid; close this one. Do not appeal."},
+    "CO-22":  {"text": "This care may be covered by another payer per coordination of benefits", "root_cause": "Coordination of benefits", "denial": true, "overturn_prior": 0.7, "rework": "rebill_other_payer", "action": "Update COB order and bill the primary payer first."},
+    "CO-27":  {"text": "Expenses incurred after coverage terminated", "root_cause": "Eligibility & registration", "denial": true, "overturn_prior": 0.25, "rework": "rebill_other_payer", "action": "Verify coverage dates; bill the active payer or the patient."},
+    "CO-29":  {"text": "The time limit for filing has expired", "root_cause": "Timely filing", "denial": true, "overturn_prior": 0.1, "rework": "appeal", "action": "Appeal only with proof of timely filing (clearinghouse acceptance report); otherwise write off."},
+    "CO-45":  {"text": "Charge exceeds fee schedule / contracted amount", "root_cause": null, "denial": false, "overturn_prior": 0.0, "rework": "none", "action": "Contractual adjustment: no action."},
+    "CO-50":  {"text": "Non-covered: not deemed a medical necessity by the payer", "root_cause": "Medical necessity", "denial": true, "overturn_prior": 0.55, "rework": "appeal", "action": "Appeal with the signed note and the indication, or correct the diagnosis pointer."},
+    "CO-96":  {"text": "Non-covered charge(s)", "root_cause": "Non-covered service", "denial": true, "overturn_prior": 0.15, "rework": "bill_patient", "action": "Bill the patient only if an ABN or waiver was signed; otherwise write off."},
+    "CO-97":  {"text": "Payment is included in the allowance for another service already adjudicated", "root_cause": "Bundling & NCCI", "denial": false, "overturn_prior": 0.3, "rework": "none", "action": "Bundled by rule: no action unless a modifier is documented."},
+    "CO-109": {"text": "Not covered by this payer; send the claim to the correct payer", "root_cause": "Coordination of benefits", "denial": true, "overturn_prior": 0.6, "rework": "rebill_other_payer", "action": "Find the correct payer (271) and rebill."},
+    "CO-151": {"text": "Information submitted does not support this many or this frequency of services", "root_cause": "Medical necessity", "denial": true, "overturn_prior": 0.45, "rework": "appeal", "action": "Appeal with documentation of medical need for the units billed, or correct the units."},
+    "CO-167": {"text": "This diagnosis is not covered", "root_cause": "Medical necessity", "denial": true, "overturn_prior": 0.4, "rework": "corrected_claim", "action": "Correct the diagnosis if the note supports a covered one; otherwise appeal."},
+    "CO-197": {"text": "Precertification/notification/authorization absent", "root_cause": "Authorization", "denial": true, "overturn_prior": 0.45, "rework": "appeal", "action": "Request retro-authorization, then appeal with the approval number."},
+    "CO-198": {"text": "Precertification/authorization exceeded", "root_cause": "Authorization", "denial": true, "overturn_prior": 0.4, "rework": "appeal", "action": "Request an authorization extension, then appeal."},
+    "CO-204": {"text": "Service not covered under the patient's current benefit plan", "root_cause": "Non-covered service", "denial": true, "overturn_prior": 0.15, "rework": "bill_patient", "action": "Bill the patient if they were told in advance; otherwise write off."},
+    "CO-B7":  {"text": "Provider was not certified/eligible to be paid for this service on this date", "root_cause": "Provider enrollment", "denial": true, "overturn_prior": 0.4, "rework": "appeal", "action": "Fix enrollment with the payer, then resubmit or appeal."},
+    "PR-1":   {"text": "Deductible amount", "root_cause": null, "denial": false, "overturn_prior": 0.0, "rework": "none", "action": "Patient responsibility: statement the patient."},
+    "PR-2":   {"text": "Coinsurance amount", "root_cause": null, "denial": false, "overturn_prior": 0.0, "rework": "none", "action": "Patient responsibility: statement the patient."},
+    "PR-3":   {"text": "Copayment amount", "root_cause": null, "denial": false, "overturn_prior": 0.0, "rework": "none", "action": "Patient responsibility: collect at the visit."},
+    "OA-23":  {"text": "Impact of prior payer(s) adjudication, including payments and adjustments", "root_cause": null, "denial": false, "overturn_prior": 0.0, "rework": "none", "action": "Secondary payer paid after the primary: no action."}
+  },
+  "rarc": {
+    "N290":  "Missing/incomplete/invalid rendering provider primary identifier",
+    "N382":  "Missing/incomplete/invalid patient identifier",
+    "MA130": "Claim has incomplete or invalid information and is unprocessable; submit a new claim with complete information",
+    "M76":   "Missing/incomplete/invalid diagnosis or condition",
+    "M51":   "Missing/incomplete/invalid procedure code(s)",
+    "N115":  "Decision based on a Local Coverage Determination (LCD)",
+    "N386":  "Decision based on a National Coverage Determination (NCD)",
+    "N54":   "Claim information is inconsistent with pre-certified/authorized services",
+    "M15":   "Separately billed services have been bundled as components of the same procedure",
+    "N362":  "The number of days or units of service exceeds our acceptable maximum",
+    "N30":   "Patient ineligible for this service",
+    "MA04":  "Secondary payment cannot be considered without the primary payer's payment information",
+    "N130":  "Consult plan benefit documents for restrictions on this service"
+  },
+  "carc_default_rarc": {"CO-50": "N115", "CO-197": "N54", "CO-151": "N362", "CO-27": "N30", "CO-22": "MA04", "CO-11": "M76", "CO-4": "M51", "CO-97": "M15"},
+  "appeal_window_days": {
+    "_note": "Days from the remittance date to file the first-level appeal.",
+    "Medicare": 120, "Medicare Advantage": 65, "Medicare Supplement": 120, "Medicaid": 90,
+    "Commercial": 180, "TRICARE": 90, "Workers' Compensation": 90, "Self-pay": 0
+  },
+  "timely_filing_days": {
+    "_note": "Days from the date of service to file the original claim.",
+    "Medicare": 365, "Medicare Advantage": 365, "Medicare Supplement": 365, "Medicaid": 365,
+    "Commercial": 180, "TRICARE": 365, "Workers' Compensation": 180, "Self-pay": 0
+  },
+  "timely_filing_warning_share": 0.8,
+  "risk_model": {
+    "_note": "Explainable denial-risk model. Line log-odds = payer-class baseline + edit weights + learned payer/service history. Claim risk = chance at least one line denies.",
+    "baseline_denial_rate": {"Commercial": 0.10, "Medicare Advantage": 0.15, "Medicare": 0.08, "Medicare Supplement": 0.05, "Medicaid": 0.17, "TRICARE": 0.08, "Workers' Compensation": 0.12, "Self-pay": 0.0},
+    "edit_weights": {"error": 4.0, "warning": 0.8, "info": 0.0},
+    "history_strength": 20,
+    "bands": [{"label": "Low", "max": 0.15}, {"label": "Medium", "max": 0.4}, {"label": "High", "max": 1.0}]
+  },
+  "variance_tolerance": {"amount": 1.0, "percent": 0.02},
+  "payer_simulation": {
+    "_note": "Demo only: how the simulated payer behaves. 'contract' pays exactly per contract; 'realistic' adds underpayments.",
+    "default_mode": "contract",
+    "realistic": {"underpayment_share": 0.34, "underpayment_factor": 0.9, "underpayment_reason": "paid at the prior-year fee schedule"}
+  },
+  "work_queue": {
+    "sla_days": {"Scrub hold": 2, "Clearinghouse rejection": 2, "Denial": 10, "Appeal pending": 30, "Underpayment": 30, "Timely filing risk": 3, "Ready to submit": 3, "Patient balance": 30},
+    "recovery_odds": {"Scrub hold": 0.95, "Clearinghouse rejection": 0.95, "Ready to submit": 0.98, "Timely filing risk": 0.9, "Underpayment": 0.6, "Patient balance": 0.5, "Appeal pending": 0.5}
+  }
+}

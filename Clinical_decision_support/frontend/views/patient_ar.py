@@ -9,7 +9,7 @@ from frontend.api_client import HealthcareApiClient
 from frontend.ui.components import card_title, page_title, render_banner, render_tiles
 from frontend.ui.data import backend_error_message, refresh_ehr_cache
 from frontend.ui.shell import render_page
-from frontend.ui.state import can, log_action
+from frontend.ui.state import can, current_user, log_action
 
 PRIORITY_ORDER = {"High": 0, "Medium": 1, "Low": 2, "None": 3}
 WORKLIST_COLUMNS = [
@@ -24,8 +24,7 @@ FLASH_KEY = "ar_flash"
 def _post(account, kind, amount_key):
     amount = float(st.session_state.get(amount_key) or 0.0)
     try:
-        updated = rcm.apply_payment(account, amount, kind=kind)
-        rcm_service.save_account(updated)
+        updated = rcm_service.post_payment(account, amount, kind=kind, actor=current_user()["username"])
     except (RuntimeError, requests.exceptions.RequestException, ValueError) as error:
         st.session_state[FLASH_KEY] = ("error", f"Not posted: {backend_error_message(error)}")
         return

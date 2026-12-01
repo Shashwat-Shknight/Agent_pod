@@ -39,6 +39,8 @@ CLINICAL_NAV = (
     (
         "RCM tools",
         (
+            ("rcm_command", "RCM Command Center", ":material/space_dashboard:"),
+            ("price_advisor", "Package & Price Advisor", ":material/sell:"),
             ("ipd_billing", "IPD Billing", ":material/local_hospital:"),
             ("claim_generation", "Claim Generation", ":material/request_quote:"),
             ("rcm_batch", "Batch Claims & Denials", ":material/stacks:"),
@@ -140,6 +142,8 @@ TOP_NAV_GROUP = {
     "claim_generation": "codes",
     "rcm_ar": "codes",
     "rcm_batch": "codes",
+    "rcm_command": "codes",
+    "price_advisor": "codes",
     "prior_auth": "prior_auth",
     "admin_dashboard": "admin_dashboard",
     "super_admin": "admin_dashboard",
