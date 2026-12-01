@@ -1820,6 +1820,62 @@
           "Street_Address": null,
           "Mobile": null,
           "Email": null
+        },
+        {
+          "Patient_ID": "P100053",
+          "MRN": "MRN500051",
+          "First_Name": "hans",
+          "Last_Name": "Flick",
+          "Legal_Name": null,
+          "DOB": "1976-09-09",
+          "Age": null,
+          "Sex_at_Birth": "Male",
+          "Pronouns": null,
+          "Marital_Status": null,
+          "Race": null,
+          "Ethnicity": null,
+          "Preferred_Language": null,
+          "Secondary_Language": null,
+          "PCP": null,
+          "Record_Status": "Active",
+          "Height_cm": null,
+          "Weight_kg": null,
+          "BMI": null,
+          "City": null,
+          "State": null,
+          "ZIP": null,
+          "Country": null,
+          "Street_Address": null,
+          "Mobile": null,
+          "Email": null
+        },
+        {
+          "Patient_ID": "P100054",
+          "MRN": "MRN500052",
+          "First_Name": "hansi",
+          "Last_Name": "flick",
+          "Legal_Name": null,
+          "DOB": "1976-09-09",
+          "Age": null,
+          "Sex_at_Birth": "Male",
+          "Pronouns": null,
+          "Marital_Status": null,
+          "Race": null,
+          "Ethnicity": null,
+          "Preferred_Language": null,
+          "Secondary_Language": null,
+          "PCP": null,
+          "Record_Status": "Active",
+          "Height_cm": null,
+          "Weight_kg": null,
+          "BMI": null,
+          "City": null,
+          "State": null,
+          "ZIP": null,
+          "Country": null,
+          "Street_Address": null,
+          "Mobile": null,
+          "Email": null
         }
       ]
     },
@@ -1846,7 +1902,9 @@
         "Primary_Diagnosis_Code",
         "Primary_Diagnosis",
         "Priority",
-        "Disposition_or_Follow_Up"
+        "Disposition_or_Follow_Up",
+        "MRN",
+        "Reason_for_Visit"
       ],
       "records": [
         {
@@ -3976,6 +4034,38 @@
           "Primary_Diagnosis": "Chief Complaint:\nFever, hypertension, asthma.\n\nHistory of Present Illness:\nPatient reports suffering from fever, hypertension, and asthma. Recorded temperature at home was 101°F. Recorded blood pressure at the hospital is 150/92, and recorded temperature is 100.4°F.\n\nPast Medical History:\nSmoking history.\n\nCurrent Medications:\n\n\nAssessment:\n\n\nPlan:\nRecommend undergoing HbA1c test, chest X-ray, and CT scan.",
           "Priority": "Routine",
           "Disposition_or_Follow_Up": null
+        },
+        {
+          "Encounter_ID": "ENC700100001",
+          "Patient_ID": "P100053",
+          "Date": "2026-12-01",
+          "Type": "Outpatient",
+          "Department": "Primary Care",
+          "Provider": "Dr.barca",
+          "Facility": "NuuCare Demo",
+          "Status": "In Progress",
+          "Primary_Diagnosis_Code": null,
+          "Primary_Diagnosis": null,
+          "Priority": "Routine",
+          "Disposition_or_Follow_Up": null,
+          "MRN": "MRN500051",
+          "Reason_for_Visit": "Fever"
+        },
+        {
+          "Encounter_ID": "ENC700100002",
+          "Patient_ID": "P100054",
+          "Date": "2026-12-01",
+          "Type": "Outpatient",
+          "Department": "Primary Care",
+          "Provider": "Dr.jen",
+          "Facility": "NuuCare Demo",
+          "Status": "In Progress",
+          "Primary_Diagnosis_Code": null,
+          "Primary_Diagnosis": null,
+          "Priority": "Routine",
+          "Disposition_or_Follow_Up": null,
+          "MRN": "MRN500052",
+          "Reason_for_Visit": ""
         }
       ]
     },
@@ -9712,7 +9802,9 @@
         "Flag",
         "Status",
         "Performing_Lab",
-        "Ordering_Provider"
+        "Ordering_Provider",
+        "Encounter_ID",
+        "Order_ID"
       ],
       "records": [
         {
@@ -13214,6 +13306,22 @@
           "Status": "Final",
           "Performing_Lab": "Northstar Reference Lab",
           "Ordering_Provider": "Michael Chen, MD"
+        },
+        {
+          "Lab_ID": "LAB40000001",
+          "Patient_ID": "P100054",
+          "Result_Date": "2026-12-01",
+          "LOINC_Code": "51990-0",
+          "Test_Name": "Basic metabolic panel",
+          "Result": "0.7",
+          "Unit": "mg/dL creatinine",
+          "Reference_Range": "Creatinine 0.6-1.3 mg/dL",
+          "Flag": "Normal",
+          "Status": "Final",
+          "Performing_Lab": "NuuCare In-house Laboratory",
+          "Ordering_Provider": "Dr.jen",
+          "Encounter_ID": "ENC700100002",
+          "Order_ID": "ORD30000001"
         }
       ]
     },
@@ -13239,7 +13347,16 @@
         "Status",
         "Ordering_Provider",
         "Facility",
-        "Priority"
+        "Priority",
+        "MRN",
+        "LOINC_Code",
+        "Linked_Diagnosis",
+        "Order_Source",
+        "Prior_Auth_Status",
+        "Auth_Number",
+        "Performed_Date",
+        "Result_Value",
+        "Result_Flag"
       ],
       "records": [
         {
@@ -13891,6 +14008,72 @@
           "Ordering_Provider": "Michael Chen, MD",
           "Facility": "Northstar Downtown Clinic",
           "Priority": "Routine"
+        },
+        {
+          "Order_ID": "ORD30000001",
+          "Patient_ID": "P100054",
+          "Encounter_ID": "ENC700100002",
+          "Order_Date": "2026-12-01",
+          "Order_Type": "Laboratory",
+          "CPT_HCPCS": "80048",
+          "Order_Description": "Basic metabolic panel",
+          "Status": "Resulted",
+          "Ordering_Provider": "Dr.jen",
+          "Facility": "NuuCare Demo",
+          "Priority": "Routine",
+          "MRN": "MRN500052",
+          "LOINC_Code": "51990-0",
+          "Linked_Diagnosis": "",
+          "Order_Source": "CDS",
+          "Prior_Auth_Status": "Not required",
+          "Auth_Number": "",
+          "Performed_Date": "2026-12-01",
+          "Result_Value": "0.7",
+          "Result_Flag": "Normal"
+        },
+        {
+          "Order_ID": "ORD30000002",
+          "Patient_ID": "P100054",
+          "Encounter_ID": "ENC700100002",
+          "Order_Date": "2026-12-01",
+          "Order_Type": "Cardiology",
+          "CPT_HCPCS": "93000",
+          "Order_Description": "Electrocardiogram (12-lead)",
+          "Status": "Resulted",
+          "Ordering_Provider": "Dr.jen",
+          "Facility": "NuuCare Demo",
+          "Priority": "Routine",
+          "MRN": "MRN500052",
+          "LOINC_Code": "",
+          "Linked_Diagnosis": "",
+          "Order_Source": "CDS",
+          "Prior_Auth_Status": "Not required",
+          "Auth_Number": "",
+          "Performed_Date": "2026-12-01",
+          "Result_Value": "normal",
+          "Result_Flag": "Normal"
+        },
+        {
+          "Order_ID": "ORD30000003",
+          "Patient_ID": "P100054",
+          "Encounter_ID": "ENC700100002",
+          "Order_Date": "2026-12-01",
+          "Order_Type": "Pulmonary",
+          "CPT_HCPCS": "94060",
+          "Order_Description": "Spirometry with bronchodilator",
+          "Status": "Resulted",
+          "Ordering_Provider": "Dr.jen",
+          "Facility": "NuuCare Demo",
+          "Priority": "Routine",
+          "MRN": "MRN500052",
+          "LOINC_Code": "",
+          "Linked_Diagnosis": "",
+          "Order_Source": "CDS",
+          "Prior_Auth_Status": "Not required",
+          "Auth_Number": "",
+          "Performed_Date": "2026-12-01",
+          "Result_Value": "0.6",
+          "Result_Flag": "Normal"
         }
       ]
     },
@@ -15166,7 +15349,8 @@
         "Author",
         "Note_Summary",
         "Status",
-        "Data_Tag"
+        "Data_Tag",
+        "MRN"
       ],
       "records": [
         {
@@ -15740,6 +15924,30 @@
           "Note_Summary": "Subjective:\nFever, hypertension, asthma.\n\nPatient reports suffering from fever, hypertension, and asthma. Recorded temperature at home was 101°F. Recorded blood pressure at the hospital is 150/92, and recorded temperature is 100.4°F.\n\nSmoking history.\n\nObjective:\nRecorded blood pressure at the hospital: 150/92. Recorded temperature at the hospital: 100.4°F.\n\nAssessment:\nNot documented.\n\nPlan:\nRecommend undergoing HbA1c test, chest X-ray, and CT scan.",
           "Status": "Draft",
           "Data_Tag": null
+        },
+        {
+          "Note_ID": "NOTE-4659BB238E",
+          "Patient_ID": "P100053",
+          "Encounter_ID": "ENC700100001",
+          "Note_Type": "SOAP",
+          "Service_Date": "2026-12-01",
+          "Author": "Dr.barca",
+          "Note_Summary": "Subjective:\nFever\n\nHypertension, Tuberculosis, Smoking history\n\nObjective:\nTemperature of 101 Fahrenheit\n\nAssessment:\nNot documented.\n\nPlan:\nNot documented.",
+          "Status": "Draft",
+          "Data_Tag": null,
+          "MRN": "MRN500051"
+        },
+        {
+          "Note_ID": "NOTE-47A116AE80",
+          "Patient_ID": "P100054",
+          "Encounter_ID": "ENC700100002",
+          "Note_Type": "SOAP",
+          "Service_Date": "2026-12-01",
+          "Author": "Dr.jen",
+          "Note_Summary": "Subjective:\nFever and chest pain.\n\nThe patient reports fever with a temperature of 101°F and chest pain. There is a reduction in sputum production. The patient has a history of hypertension and asthma.\n\nHypertension, asthma.\n\nObjective:\nNot documented.\n\nAssessment:\nNot documented.\n\nPlan:\nNot documented.\n• Order: Basic metabolic panel — for hypertension\n• Order: Electrocardiogram (12-lead) — for chest pain\n• Order: Spirometry with bronchodilator — for asthma",
+          "Status": "Signed",
+          "Data_Tag": null,
+          "MRN": "MRN500052"
         }
       ]
     },

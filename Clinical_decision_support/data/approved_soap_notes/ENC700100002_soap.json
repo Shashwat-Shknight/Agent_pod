@@ -1,0 +1,7 @@
+{
+    "encounter_id": "ENC700100002",
+    "patient_id": "P100054",
+    "status": "approved",
+    "approved_timestamp": "2026-11-30T13:40:16+05:30",
+    "soap_note": "Subjective:\nFever and hypertension.\n\nPatient reports suffering from fever and hypertension. Also has a history of asthma and previously contracted tuberculosis. Reports a smoking history.\n\nAsthma, tuberculosis.\n\nObjective:\nNot documented.\n\nAssessment:\nNot documented.\n\nPlan:\nNot documented.\n• Order: Basic metabolic panel — for essential (primary) hypertension\n• Order: Lipid panel — for essential (primary) hypertension\n• Order: Spirometry with bronchodilator — for asthma\n• Order: Urine albumin-to-creatinine ratio — for essential (primary) hypertension\n• Order: Chest X-ray, 2 views — for asthma\n• Order: Complete blood count with differential — for fever, unspecified\n• Order: Electrocardiogram (12-lead) — for essential (primary) hypertension"
+}

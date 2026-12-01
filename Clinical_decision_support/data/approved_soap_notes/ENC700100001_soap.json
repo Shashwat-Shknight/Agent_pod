@@ -1,0 +1,7 @@
+{
+    "encounter_id": "ENC700100001",
+    "patient_id": "P100053",
+    "status": "approved",
+    "approved_timestamp": "2026-11-29T18:53:10+05:30",
+    "soap_note": "Subjective:\nFever, hypertension, and asthma.\n\nObjective:\nNot documented.\n\nAssessment:\nNot documented.\n\nPlan:\nNot documented.\n• It seems that the patient summary and relevant details such as history of present illness, past medical history, current medications, and assessment are missing\n• Order: Basic metabolic panel — for hypertension\n• Order: Spirometry with bronchodilator — for asthma"
+}

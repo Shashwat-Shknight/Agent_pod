@@ -251,13 +251,13 @@ def _render_alerts(workspace):
         me = current_user()["username"]
         mine = [record for record in pending if record.get("assigned_to") == me]
         st.caption(f"{len(pending)} draft note(s) · {len(mine)} assigned to you")
-        for record in (mine or pending)[:6]:
+        for index, record in enumerate((mine or pending)[:6]):
             text_col, open_col = st.columns([3, 1], vertical_alignment="center")
             text_col.markdown(
                 f'{escape(record.get("name", "Patient"))}  \n<span class="nc-meta">{escape(record.get("id", ""))} · {escape(record.get("date", ""))}</span>',
                 unsafe_allow_html=True,
             )
-            open_col.button("Open", key=f"alert_open_{record.get('id')}", on_click=open_record, args=(record,),
+            open_col.button("Open", key=f"alert_open_{index}_{record.get('id')}", on_click=open_record, args=(record,),
                             disabled=not can_open("review"))
 
 
