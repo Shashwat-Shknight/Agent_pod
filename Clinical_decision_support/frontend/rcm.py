@@ -264,6 +264,8 @@ class ClaimLine:
     auth_required: bool = False
     auth_number: str = ""
     units: float = 1.0
+    bundled: str = ""  # reason the line is included in another service (bundling rules) -> allowed $0, CO-97
+    allowed_override: float | None = None  # contracted case-rate share for this line
 
 
 def line_kind(code: str, dx: tuple[str, ...] | list[str], primary_dx: str = "") -> str:
@@ -300,7 +302,8 @@ def adjudicate(lines: list[ClaimLine], benefits: dict[str, Any], *, primary_dx: 
     inactive = benefits.get("eligibility_status") != "Active" and klass != "Self-pay"
     copay_taken = False
     out_lines, totals = [], dict.fromkeys(
-        ("charge", "allowed", "contractual", "denied", "copay", "deductible", "coinsurance", "patient", "payer", "secondary"), 0.0
+        ("charge", "allowed", "contractual", "denied", "copay", "deductible", "coinsurance", "patient", "payer", "secondary",
+         "bundled"), 0.0
     )
     for line in lines:
         charge = money(line.charge)
@@ -308,16 +311,20 @@ def adjudicate(lines: list[ClaimLine], benefits: dict[str, Any], *, primary_dx: 
         row = {
             "code": line.code, "description": line.description, "kind": kind, "charge": charge, "allowed": 0.0,
             "contractual": 0.0, "denied": 0.0, "copay": 0.0, "deductible": 0.0, "coinsurance": 0.0,
-            "patient": 0.0, "payer": 0.0, "secondary": 0.0, "carc": [], "dx": list(line.dx), "auth_number": line.auth_number,
+            "patient": 0.0, "payer": 0.0, "secondary": 0.0, "bundled": 0.0, "bundle_reason": line.bundled,
+            "carc": [], "dx": list(line.dx), "auth_number": line.auth_number,
         }
-        if inactive:
+        if line.bundled:
+            row.update(contractual=charge, bundled=charge, carc=["CO-97"])  # paid within another service: not a denial
+        elif inactive:
             row.update(denied=charge, carc=["CO-27"])
         elif line.auth_required and not line.auth_number:
             row.update(denied=charge, carc=["CO-197"])
         elif not necessity_supported(line.code, line.dx):
             row.update(denied=charge, carc=["CO-50"])
         else:
-            allowed = money(charge * float(by_cpt.get(str(line.code).strip().upper(), rate)))
+            allowed = money(line.allowed_override) if line.allowed_override is not None else money(
+                charge * float(by_cpt.get(str(line.code).strip().upper(), rate)))
             row["allowed"] = allowed
             row["contractual"] = money(charge - allowed)
             if row["contractual"] > 0:

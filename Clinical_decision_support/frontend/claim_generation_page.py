@@ -760,7 +760,8 @@ def _find_claim_for_encounter(
 
 def _is_em_cpt(code: str) -> bool:
     normalized_code = re.sub(r"\D", "", code)
-    return bool(normalized_code) and 99201 <= int(normalized_code) <= 99499
+    # 99024 (post-op visit inside a global surgery package) is a professional service too
+    return bool(normalized_code) and (99201 <= int(normalized_code) <= 99499 or normalized_code == "99024")
 
 
 def _split_opd_bill(bill: dict[str, Any]) -> dict[str, dict[str, Any]]:

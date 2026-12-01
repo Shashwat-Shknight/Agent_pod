@@ -1,6 +1,6 @@
 {
   "pack": "rcm_policy",
-  "version": "2026.3",
+  "version": "2026.4",
   "effective": "2026-01-01",
   "owner": "Revenue Integrity",
   "sources": [
@@ -221,7 +221,8 @@
     "SELF": "Patient responsibility: no insurance on file",
     "OA-23": "Impact of prior payer adjudication: amount paid by the secondary payer",
     "CO-29": "Time limit for filing has expired",
-    "CO-18": "Exact duplicate claim/service"
+    "CO-18": "Exact duplicate claim/service",
+    "CO-97": "Included in the payment for another service or procedure (bundled)"
   },
   "self_pay": {
     "uninsured_discount": 0.4,

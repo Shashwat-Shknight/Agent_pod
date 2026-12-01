@@ -101,7 +101,8 @@ def adjudicate_lines(lines: list[dict[str, Any]], benefits: dict[str, Any], dx_c
                      secondary: dict[str, Any] | None = None) -> dict[str, Any]:
     """Primary payer adjudication, then the secondary payer (coordination of benefits) when there is one."""
     claim = [rcm.ClaimLine(line["code"], line["description"], line["charge"], tuple(line.get("dx") or ()),
-                           bool(line.get("auth_required")), str(line.get("auth_number") or ""), line.get("units") or 1.0)
+                           bool(line.get("auth_required")), str(line.get("auth_number") or ""), line.get("units") or 1.0,
+                           str(line.get("bundled") or ""), line.get("allowed_override"))
              for line in lines]
     primary = get_gateway().remittance(claim, benefits, primary_dx=dx_codes[0] if dx_codes else "")
     return rcm.coordinate_benefits(primary, secondary) if secondary else primary

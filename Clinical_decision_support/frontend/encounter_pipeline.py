@@ -256,7 +256,9 @@ def get_code_suggestions(insights, documentation=None):
             classification_errors.append(f"{item}: {error}")
             item_type = ""
 
-        if item_type in {"cpt", "hcpcs", "procedure"}:
+        if item.lower().startswith(DIAGNOSIS_PREFIXES):
+            icd_items.append(item)
+        elif item_type in {"cpt", "hcpcs", "procedure"}:
             cpt_items.append(item)
         elif item_type in {"icd10", "icd-10", "icd", "diagnosis"}:
             icd_items.append(item)
@@ -335,6 +337,9 @@ def dedupe_code_results(results):
     return deduped
 
 
+DIAGNOSIS_PREFIXES = ("aftercare", "presence of", "encounter for", "personal history of", "status post")
+
+
 def get_backend_code_suggestions(insights, documentation=""):
     """Use the backend coding contract, falling back to the local matcher offline."""
     try:
@@ -362,7 +367,9 @@ def get_backend_code_suggestions(insights, documentation=""):
         )
         for item in map(coding_term, insights):
             item_type = str(classify_medical_item(item) or "").lower()
-            if item_type in {"cpt", "hcpcs", "procedure"} or any(term in item.lower() for term in procedure_terms):
+            if item.lower().startswith(DIAGNOSIS_PREFIXES):
+                conditions.append(item)  # Z-code wording ("Aftercare following ... surgery") is a diagnosis, not a procedure
+            elif item_type in {"cpt", "hcpcs", "procedure"} or any(term in item.lower() for term in procedure_terms):
                 procedures.append(item)
             else:
                 conditions.append(item)

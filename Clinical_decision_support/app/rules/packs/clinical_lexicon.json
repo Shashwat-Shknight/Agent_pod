@@ -1,6 +1,6 @@
 {
  "pack": "clinical_lexicon",
- "version": "2026.3",
+ "version": "2026.5",
  "effective": "2026-01-01",
  "owner": "Clinical Informatics",
  "sources": [
@@ -91,7 +91,13 @@
   "low vitamin d": "Vitamin D Deficiency",
   "prediabetes": "Prediabetes",
   "pre-diabetes": "Prediabetes",
-  "prediabetic": "Prediabetes"
+  "prediabetic": "Prediabetes",
+  "knee replacement": "Aftercare Following Joint Replacement",
+  "hip replacement": "Aftercare Following Joint Replacement",
+  "joint replacement": "Aftercare Following Joint Replacement",
+  "osteoarthritis": "Osteoarthritis",
+  "hypercholesterolemia": "Hyperlipidemia",
+  "polyneuropathy": "Peripheral Neuropathy"
  },
  "manual_insight_options": [
   "None",
@@ -136,7 +142,8 @@
   "Benign Prostatic Hyperplasia",
   "Coronary Artery Disease",
   "Vitamin D Deficiency",
-  "Prediabetes"
+  "Prediabetes",
+  "Aftercare Following Joint Replacement"
  ],
  "coding_terms": {
   "Hyperlipidemia": "Hyperlipidemia, unspecified",
@@ -158,7 +165,8 @@
   "Benign Prostatic Hyperplasia": "Benign prostatic hyperplasia without lower urinary tract symptoms",
   "Coronary Artery Disease": "Atherosclerotic heart disease of native coronary artery without angina pectoris",
   "Peripheral Neuropathy": "Polyneuropathy, unspecified",
-  "Vitamin D Deficiency": "Vitamin D deficiency, unspecified"
+  "Vitamin D Deficiency": "Vitamin D deficiency, unspecified",
+  "Aftercare Following Joint Replacement": "Aftercare following joint replacement surgery"
  },
  "cds_query_expansions": [
   {

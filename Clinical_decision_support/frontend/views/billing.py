@@ -9,7 +9,7 @@ import requests
 import streamlit as st
 
 from frontend import diagnostics as dx
-from frontend import rcm, rcm_service
+from frontend import bundling, rcm, rcm_service
 from frontend.claim_generation_page import build_ambient_bill, register_generated_bill
 from frontend.views.orders_panel import render_charge_capture, sync_from_ehr
 from frontend.clinical_text import best_excerpt
@@ -369,8 +369,85 @@ def _benefit_rows():
     return rcm_service.benefit_rows()
 
 
+def _jsonable(value):
+    if isinstance(value, dict):
+        return {key: _jsonable(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_jsonable(item) for item in value]
+    return value.isoformat() if hasattr(value, "isoformat") else value
+
+
+def _bundle_summary(plan):
+    if not plan:
+        return None
+    return _jsonable({"findings": plan["findings"], "episode": plan["episode"], "case_rate": plan["case_rate"],
+                      "bundled_lines": plan["bundled_lines"], "bundled_charges": plan["bundled_charges"]})
+
+
+def _render_bundling(record, plan):
+    """Which CMS bundling rules changed this claim, and why (auto-mapped before the claim is sent)."""
+    if not plan:
+        return
+    with st.container(border=True):
+        card_title(
+            "Bundling & packaging · CMS 2026",
+            "Lab panels, NCCI edits, global surgery, TEAM episodes, 3-day window, OPPS packaging and case rates",
+            trailing=badge(f"{plan['bundled_lines']} bundled · {_money(plan['bundled_charges'])}", "violet" if plan["bundled_lines"] else "green"),
+        )
+        episode, case_rate = plan.get("episode"), plan.get("case_rate")
+        if episode:
+            day = f"day {episode['day']} of 30 · " if episode.get("day") else ""
+            render_banner(
+                f"TEAM episode · {episode['name']} · {day}anchor {episode['anchor']} on {episode['start']:%d %b %Y}, ends {episode['end']:%d %b %Y}",
+                "Medicare pays each claim fee-for-service; all Part A/B spend in the 30 days is reconciled against one episode "
+                f"target price (illustrative {_money(episode['target_price'] or 0)}; CMS sets each hospital's price)."
+                + (f" Episode spend to date (charges): {_money(episode['spend_to_date'])}." if episode.get("spend_to_date") else ""),
+                icon="&#128279;",
+            )
+        if case_rate:
+            if case_rate["role"] == "anchor":
+                detail = (f"The payer pays one rate for this procedure and the hospital services until {case_rate['end']:%d %b %Y}; "
+                          "later claims in the window are paid at $0.")
+            else:
+                detail = (f"Day {case_rate['day']} after {case_rate['anchor']} on {case_rate['start']:%d %b %Y}: this visit is already "
+                          "paid inside the case rate (CO-97).")
+            render_banner(f"Bundled case rate · {case_rate['category']} · {_money(case_rate['rate'])} for the whole episode", detail,
+                          tone="warn" if case_rate["role"] != "anchor" else "info", icon="&#128230;")
+        if plan["findings"]:
+            render_html_table(
+                ["Code", "Rule", "Effect", "Why", "Source"],
+                [[f"<code>{escape(str(f['code']))}</code>", escape(f["rule"]), badge(f["effect"], "violet" if "$0" in f["effect"] or "Replaced" in f["effect"]
+                  or "Auto-mapped" in f["effect"] or "Bill on" in f["effect"] else "gray"), escape(f["detail"]), f"<small>{escape(f['citation'])}</small>"]
+                 for f in plan["findings"]],
+            )
+        else:
+            st.caption("No bundling rule applies to this claim: every line is separately payable.")
+        candidates = sorted({line["code"] for line in plan["lines"] if bundling.is_em(line["code"]) or line.get("bundle_rule") == "NCCI PTP"})
+        if candidates:
+            options = [f"{code} -{mod}" for code in candidates
+                       for mod in (("25", "57", "24") if bundling.is_em(code) else ("59", "XS", "XE"))]
+            saved = record.get("bundling_modifiers") or {}
+            key = f"bundle_mods_{record.get('id')}"
+            current = [f"{code} -{mod}" for code, mods in saved.items() for mod in mods if f"{code} -{mod}" in options]
+
+            def save_modifiers():
+                chosen = st.session_state.get(key) or []
+                mods = {}
+                for option in chosen:
+                    code, mod = option.split(" -", 1)
+                    mods.setdefault(code, []).append(mod)
+                record["bundling_modifiers"] = mods
+                save_record(record)
+
+            st.multiselect("Modifiers documented in the note (release a bundle only when the record supports it)", options,
+                           default=current, key=key, on_change=save_modifiers, disabled=not can("RCM Workspace", "Edit"),
+                           help="25: separate E/M on the day of a procedure · 57: decision for surgery · 24: unrelated visit in a "
+                                "post-op period · 59/XS/XE: distinct procedure for an NCCI pair that allows it.")
+
+
 def _carc_badges(codes):
-    tones = {"CO-45": "gray", "PR-1": "amber", "PR-2": "amber", "PR-3": "blue", "CO-197": "red", "CO-50": "red", "CO-27": "red"}
+    tones = {"CO-45": "gray", "PR-1": "amber", "PR-2": "amber", "PR-3": "blue", "CO-197": "red", "CO-50": "red", "CO-27": "red",
+             "CO-97": "violet"}
     return " ".join(
         f'<span title="{escape(rcm.carc_text().get(code, code))}">{badge(code, tones.get(code, "gray"))}</span>' for code in codes
     )
@@ -453,7 +530,8 @@ def _render_expected_reimbursement(record, benefits, expected, collect_key, seco
             ("Primary payer expected", _money(totals["payer"])),
             ("Secondary payer expected" if has_secondary else "Patient responsibility",
              _money(totals.get("secondary", 0.0)) if has_secondary else _money(totals["patient"])),
-        ] + ([("Patient responsibility", _money(totals["patient"]))] if has_secondary else []))
+        ] + ([("Patient responsibility", _money(totals["patient"]))] if has_secondary else [])
+          + ([("Bundled (paid within other services)", _money(totals.get("bundled", 0.0)))] if totals.get("bundled") else []))
         if expected["denied_lines"]:
             reasons = sorted({code for line in expected["denied_lines"] for code in line["carc"]})
             render_banner(
@@ -529,6 +607,18 @@ def show_billing():
     lines_for_claim = rcm_service.claim_lines(priced_rows, order_lines, dx_codes)
     benefits = rcm_service.encounter_benefits(record, rcm_chart, _benefit_rows())
     secondary = rcm_service.encounter_secondary_benefits(record, rcm_chart)
+    # CMS bundling (NCCI, global surgery, panels, TEAM, 3-day window, OPPS packaging, case rates) before adjudication.
+    bundle_plan = bundling.evaluate(
+        lines_for_claim, service_date=rcm_service.service_date(record), encounter_type=encounter_type,
+        payer_class=benefits["payer_class"], payer_name=benefits["payer"], dx_codes=dx_codes,
+        history=bundling.history_from(rcm_chart, records, record), modifiers=record.get("bundling_modifiers") or {},
+    ) if lines_for_claim else None
+    if bundle_plan:
+        lines_for_claim = bundle_plan["lines"]
+        if bundle_plan["replacements"]:  # auto-mapped codes go on the bill and the claim too
+            priced_rows = bundling.rebundle_rows(priced_rows, bundle_plan["replacements"])
+            bill_rows = bundling.rebundle_rows(bill_rows, bundle_plan["replacements"])
+            bill_total = round(sum(rcm._number(row.get("Gross Charge")) for row in bill_rows), 2)
     expected = rcm_service.adjudicate_lines(lines_for_claim, benefits, dx_codes, secondary) if lines_for_claim else None
     collect_key = f"billing_collect_{record.get('id')}"
     if expected and expected["denied_lines"]:
@@ -596,6 +686,7 @@ def show_billing():
             "secondary_coverage": {"Payer_Name": secondary["payer"], "Plan_Type": secondary["plan_type"],
                                    "Member_ID": secondary["member_id"], "Payer_Class": secondary["payer_class"]} if secondary else None,
             "expected": {"totals": expected["totals"], "status": expected["status"]} if expected else None,
+            "bundling": _bundle_summary(bundle_plan),
         })
         st.session_state.estimated_hospital_bill = estimate
         # Saved with the encounter so Claim Generation finds it in any later session.
@@ -827,6 +918,7 @@ def show_billing():
                     icon="&#9888;",
                 )
             st.caption(BILLING_NOTICE)
+        _render_bundling(record, bundle_plan)
         _render_expected_reimbursement(record, benefits, expected, collect_key, secondary)
         if chart:
             render_account_history(history_for(chart, record))
