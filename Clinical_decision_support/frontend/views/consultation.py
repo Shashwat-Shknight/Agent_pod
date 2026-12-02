@@ -317,6 +317,7 @@ def _create_consultation_record():
         "dob": draft.get("dob", ""),
         "cds_requested": bool(encounter.get("recommendations")),
         "cds_grounding": (encounter.get("metadata") or {}).get("grounding") or {},
+        "cds_evidence": (encounter.get("metadata") or {}).get("evidence") or [],
         "patient_history_summary": encounter.get("patient_history", ""),
         "analysis_version": ANALYSIS_VERSION,
     }

@@ -1,8 +1,9 @@
-r"""Build the CDS knowledge-base index: Harrison's (licensed reference) + open public-domain sources.
+r"""Build the CDS knowledge-base index: Harrison's (licensed reference) + the open sources.
 
     .venv\Scripts\python -m app.scripts.build_kb
 
-Open sources (MedlinePlus condition summaries, FDA drug labels) are fetched by
+Open sources (StatPearls, PMC open-access guidelines and reviews, CDC MMWR recommendations, USPSTF, CMS
+National Coverage Determinations, MED-RT, MedlinePlus, FDA drug labels) are fetched by
 app.scripts.fetch_open_knowledge into knowledge_base/open_sources/*.jsonl and committed, so this build
 works offline. The index records the manifest version; the retriever rebuilds when it changes.
 """
@@ -100,7 +101,11 @@ def build_knowledge_base(docx_path: str = str(KNOWLEDGE_BASE_DIR / "knowledge_ba
 		store_chunks(chunks, embeddings)
 	KB_BACKEND_FILE.write_text(backend, encoding="utf-8")
 	KB_INDEX_VERSION_FILE.write_text(manifest_version(), encoding="utf-8")
-	print(f"Indexed Harrison's blocks: {len(blocks)}; open-source passages: {len(open_chunks)}; version {manifest_version()}")
+	from collections import Counter
+
+	per_source = Counter(str(chunk["metadata"].get("source")) for chunk in open_chunks)
+	print(f"Indexed Harrison's blocks: {len(blocks)}; open-source passages: {len(open_chunks)} "
+		  f"({', '.join(f'{name} {count}' for name, count in per_source.most_common())}); version {manifest_version()}")
 	return len(chunks)
 
 

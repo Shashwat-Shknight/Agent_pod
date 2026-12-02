@@ -1,24 +1,135 @@
 {
-  "version": "2026.11.30",
-  "built": "2026-11-30",
+  "version": "2026.12.02.1618",
+  "built": "2026-12-02",
   "sources": {
     "harrison": {
       "file": "knowledge_base_harrison.docx",
-      "license": "Licensed reference (internal demo)"
+      "license": "Copyrighted textbook (McGraw Hill): internal demo only",
+      "label": "Harrison's Principles of Internal Medicine (cardiovascular section)",
+      "publisher": "McGraw Hill"
     },
     "medlineplus": {
-      "topics": 34,
-      "passages": 143,
-      "missing": [],
+      "label": "MedlinePlus health topics",
+      "publisher": "National Library of Medicine",
+      "website": "https://medlineplus.gov/",
+      "api": "https://wsearch.nlm.nih.gov/ws/query",
       "license": "Public domain (U.S. Government work)",
-      "url": "https://medlineplus.gov/"
+      "topics": 34,
+      "passages": 348,
+      "missing": [],
+      "url": "https://medlineplus.gov/",
+      "documents": 101
     },
     "fda_labels": {
-      "topics": 38,
-      "passages": 749,
-      "missing": [],
+      "label": "FDA drug labels",
+      "publisher": "U.S. Food and Drug Administration (openFDA)",
+      "website": "https://dailymed.nlm.nih.gov/",
+      "api": "https://api.fda.gov/drug/label.json",
       "license": "Public domain (U.S. Government work)",
-      "url": "https://open.fda.gov/apis/drug/label/"
+      "topics": 38,
+      "passages": 2684,
+      "missing": [],
+      "url": "https://open.fda.gov/apis/drug/label/",
+      "documents": 136
+    },
+    "uspstf": {
+      "label": "USPSTF A and B recommendations",
+      "publisher": "U.S. Preventive Services Task Force (AHRQ)",
+      "website": "https://www.uspreventiveservicestaskforce.org/uspstf/recommendation-topics/uspstf-a-and-b-recommendations",
+      "api": "Recommendation table (HTML)",
+      "license": "Public domain (U.S. Government work)",
+      "passages": 54,
+      "documents": 47,
+      "retrieved": "2026-12-02",
+      "not_found": []
+    },
+    "medrt": {
+      "label": "MED-RT drug-disease relations",
+      "publisher": "U.S. Department of Veterans Affairs, via NLM RxClass",
+      "website": "https://mor.nlm.nih.gov/RxClass/",
+      "api": "https://rxnav.nlm.nih.gov/REST/rxclass/",
+      "license": "Public domain (U.S. Government work)",
+      "passages": 168,
+      "documents": 97,
+      "retrieved": "2026-12-02",
+      "not_found": [
+        "Acute Coronary Syndrome",
+        "Prediabetic State",
+        "Tension-Type Headache",
+        "Accidental Falls",
+        "Diabetic Foot"
+      ]
+    },
+    "statpearls": {
+      "label": "StatPearls",
+      "publisher": "StatPearls Publishing via NCBI Bookshelf (NLM)",
+      "website": "https://www.ncbi.nlm.nih.gov/books/NBK430685/",
+      "api": "https://ftp.ncbi.nlm.nih.gov/pub/litarch/ (open-access archive)",
+      "license": "CC BY-NC-ND 4.0 (non-commercial, no derivatives): demo use; license from StatPearls for production",
+      "passages": 2042,
+      "documents": 101,
+      "retrieved": "2026-12-02",
+      "not_found": [
+        "Polycystic ovary syndrome"
+      ]
+    },
+    "cms_ncd": {
+      "label": "CMS National Coverage Determinations",
+      "publisher": "Centers for Medicare & Medicaid Services",
+      "website": "https://www.cms.gov/medicare-coverage-database/",
+      "api": "https://api.coverage.cms.gov/v1/",
+      "license": "Public domain (U.S. Government work); CPT codes, if any, are copyright AMA",
+      "passages": 999,
+      "documents": 341
+    },
+    "pmc_oa": {
+      "label": "PMC Open Access guidelines & reviews",
+      "publisher": "Journals in PubMed Central, via Europe PMC",
+      "website": "https://europepmc.org/",
+      "api": "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
+      "license": "CC BY or CC0 only (commercial use with attribution)",
+      "passages": 1983,
+      "documents": 194,
+      "retrieved": "2026-12-02",
+      "not_found": []
+    },
+    "cdc_mmwr": {
+      "label": "CDC MMWR Recommendations and Reports",
+      "publisher": "Centers for Disease Control and Prevention",
+      "website": "https://www.cdc.gov/mmwr/",
+      "api": "https://www.ebi.ac.uk/europepmc/webservices/rest/search (JOURNAL:\"MMWR Recomm Rep\")",
+      "license": "Public domain (U.S. Government work)",
+      "passages": 810,
+      "documents": 34,
+      "retrieved": "2026-12-02",
+      "not_found": [
+        "CDC Operational Guidance for Investigating Locally Acquired Mosquito-Transmitted",
+        "CDC Program Evaluation Framework, 2024.",
+        "U.S. Medical Eligibility Criteria for Contraceptive Use, 2024.",
+        "Prevention and Control of Seasonal Influenza with Vaccines: Recommendations of t",
+        "Council of State and Territorial Epidemiologists/CDC Surveillance Case Definitio",
+        "Prevention and Control of Seasonal Influenza with Vaccines: Recommendations of t",
+        "Prevention and Control of Seasonal Influenza with Vaccines: Recommendations of t",
+        "Prevention and Control of Seasonal Influenza with Vaccines: Recommendations of t",
+        "Prevention and Control of Seasonal Influenza with Vaccines: Recommendations of t",
+        "Prevention and Control of Seasonal Influenza with Vaccines: Recommendations of t",
+        "Prevention and Control of Seasonal Influenza with Vaccines: Recommendations of t",
+        "Core Elements of Outpatient Antibiotic Stewardship.",
+        "Prevention and Control of Seasonal Influenza with Vaccines.",
+        "U.S. Selected Practice Recommendations for Contraceptive Use, 2016.",
+        "U.S. Medical Eligibility Criteria for Contraceptive Use, 2016.",
+        "Diagnosis and Management of Tickborne Rickettsial Diseases: Rocky Mountain Spott",
+        "CDC Guideline for Prescribing Opioids for Chronic Pain - United States, 2016.",
+        "Clinical Framework and Medical Countermeasure Use During an Anthrax Mass-Casualt",
+        "Sexually transmitted diseases treatment guidelines, 2015.",
+        "Clinical guidance for smallpox vaccine use in a postevent vaccination program.",
+        "Indicators for chronic disease surveillance - United States, 2013.",
+        "Updated preparedness and response framework for influenza pandemics.",
+        "Human papillomavirus vaccination: recommendations of the Advisory Committee on I",
+        "Providing quality family planning services: Recommendations of CDC and the U.S. ",
+        "Revised surveillance case definition for HIV infection--United States, 2014.",
+        "Prevention and control of haemophilus influenzae type b disease: recommendations"
+      ]
     }
   }
 }

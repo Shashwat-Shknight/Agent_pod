@@ -95,7 +95,7 @@ def test_validation_failures_and_unpriced_codes_travel_to_rcm_as_exceptions():
 def test_cds_evidence_is_retrieved_per_problem(monkeypatch):
     import app.rag.retriever as retriever
 
-    def fake_chunks(query, results=2, sources=None, title=None):
+    def fake_chunks(query, results=2, sources=None, title=None, sections=None):
         if sources and "knowledge_base_harrison.docx" not in sources:
             return []
         return [{"text": f"passage about {query}", "metadata": {"source": "knowledge_base_harrison.docx", "chunk": len(query)}}]

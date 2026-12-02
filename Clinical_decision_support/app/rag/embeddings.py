@@ -54,10 +54,15 @@ def create_vectorizer():
     Create TF-IDF vectorizer for local semantic-like text retrieval.
     This avoids Hugging Face, Gemini, and external model downloads.
     """
+    import os
+
     return TfidfVectorizer(
         stop_words="english",
-        max_features=5000,
-        ngram_range=(1, 2)
+        # 5,000 terms was enough for one textbook; the multi-source knowledge base needs the rarer clinical terms too.
+        max_features=int(os.getenv("TFIDF_MAX_FEATURES", "80000")),
+        ngram_range=(1, 2),
+        sublinear_tf=True,  # long passages should not win on raw term counts
+        min_df=1,
     )
 
 

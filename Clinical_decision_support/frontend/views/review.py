@@ -287,6 +287,7 @@ def _review_step_cds(record, is_approved, chart):
                         )
                         record["recommendations"] = recommendations
                         record["cds_grounding"] = (regenerated.get("metadata") or {}).get("grounding") or {}
+                        record["cds_evidence"] = (regenerated.get("metadata") or {}).get("evidence") or []
                         record["cds_requested"] = True
                         record["analysis_version"] = ANALYSIS_VERSION
                         record["cds_decisions"] = {}
@@ -314,9 +315,14 @@ def _review_step_cds(record, is_approved, chart):
                 st.markdown(sections["Reasoning"] or "_No reasoning provided._")
             with evidence_tab:
                 if passages:
+                    links = {f"[P{item.get('id')}]": item for item in record.get("cds_evidence") or []}
                     for passage in passages:
+                        item = links.get(passage["source"].split(" ", 1)[0]) or {}
+                        url = str(item.get("url") or "")
+                        extra = (f' · <a href="{escape(url)}" target="_blank">open source ↗</a>' if url.startswith("https://") else "")
+                        extra += f' · <span style="opacity:.75">{escape(str(item.get("license") or ""))[:60]}</span>' if item.get("license") else ""
                         st.markdown(
-                            f'<div class="nc-excerpt" style="margin-bottom:.45rem"><small>§ {escape(passage["source"])}</small><div class="nc-rec-body">{escape(passage["text"][:900])}</div></div>',
+                            f'<div class="nc-excerpt" style="margin-bottom:.45rem"><small>§ {escape(passage["source"])}{extra}</small><div class="nc-rec-body">{escape(passage["text"][:900])}</div></div>',
                             unsafe_allow_html=True,
                         )
                 else:

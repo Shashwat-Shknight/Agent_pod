@@ -57,3 +57,16 @@ def test_cds_uses_history_and_verifies_the_answer(monkeypatch):
     assert "HbA1c: 7.1 %" in prompts[0] and "[P1]" in prompts[0]
     assert context.metadata["grounding"]["verified"] == 1 and context.metadata["grounding"]["withheld"] == 1
     assert "insulin pump" not in context.recommendations.split("Safety Note")[0]
+
+
+def test_citation_in_reasoning_only_counts_when_strongly_supported():
+    from app.agent.grounding import verify
+    passages = {1: "Nitrofurantoin 100 mg twice daily for 5 days is first-line therapy for acute uncomplicated cystitis.",
+                2: "Thiazide diuretics lower blood pressure."}
+    text = ("Recommendation\n1. Start nitrofurantoin 100 mg twice daily for 5 days for acute cystitis\n"
+            "2. Order a renal ultrasound and refer to urology\n\n"
+            "Reasoning\nNitrofurantoin is first line [P1]. Diuretics help [P2].\n\nSafety Note\nNone.")
+    final, report = verify(text, passages)
+    assert report["verified"] == 1 and report["withheld"] == 1
+    assert "nitrofurantoin 100 mg twice daily for 5 days for acute cystitis [P1]" in final
+    assert report["withheld_items"][0]["reason"] == "no valid passage citation"

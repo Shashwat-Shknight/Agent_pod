@@ -14,6 +14,7 @@ import re
 from typing import Any
 
 MIN_SUPPORT = 0.30  # share of a recommendation's content words found in its cited passages
+REASONING_MIN_SUPPORT = 0.45  # stricter bar when the item's only citation is in the Reasoning section
 CITATION = re.compile(r"\[P(\d+)\]")
 ITEM = re.compile(r"(?m)^\s*(\d+)[.)]\s+")
 STOPWORDS = {
@@ -51,15 +52,22 @@ def verify(text: str, passages: dict[int, str], allergies: list[str] | None = No
     starts = list(ITEM.finditer(body))
     items = [body[match.end(): starts[index + 1].start() if index + 1 < len(starts) else len(body)].strip()
              for index, match in enumerate(starts)]
+    reasoning_cited = [number for number in dict.fromkeys(int(n) for n in CITATION.findall(sections["Reasoning"])) if number in passages]
     kept, withheld, alerts = [], [], []
     for item in items:
         cited = [int(number) for number in CITATION.findall(item)]
         valid = [number for number in cited if number in passages]
         title = re.sub(r"\*\*|__", "", item.split(":", 1)[0]).strip()[:90]
-        if not valid:
-            withheld.append({"title": title, "reason": "no valid passage citation"})
-            continue
         claim = _words(CITATION.sub(" ", item))
+        if not valid:
+            # The model sometimes cites in its Reasoning instead of on the item: accept the one passage cited there
+            # that best supports the item, but only with a stricter bar, and show that citation on the item.
+            best = max(reasoning_cited, key=lambda number: len(claim & _words(passages[number])), default=None)
+            if best is None or len(claim & _words(passages[best])) / max(len(claim), 1) < REASONING_MIN_SUPPORT:
+                withheld.append({"title": title, "reason": "no valid passage citation"})
+                continue
+            valid = [best]
+            item = f"{item} [P{best}]"
         support = len(claim & _words(" ".join(passages[number] for number in valid))) / max(len(claim), 1)
         if support < MIN_SUPPORT:
             withheld.append({"title": title, "reason": f"only {support:.0%} of its content is in the cited passages"})

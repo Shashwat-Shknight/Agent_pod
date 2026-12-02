@@ -279,11 +279,65 @@ def show_prior_auth():
             st.caption("No orders on file for this patient.")
 
 
+def _kb_manifest():
+    import json
+
+    from app.core.config import KNOWLEDGE_BASE_DIR
+
+    try:
+        return json.loads((KNOWLEDGE_BASE_DIR / "kb_manifest.json").read_text(encoding="utf-8")), KNOWLEDGE_BASE_DIR
+    except (OSError, ValueError):
+        return {}, KNOWLEDGE_BASE_DIR
+
+
+def _render_kb_sources():
+    """Every source the CDS can cite: who publishes it, how much is indexed, the license and the link."""
+    manifest, folder = _kb_manifest()
+    sources = manifest.get("sources") or {}
+    if not isinstance(sources, dict) or not sources:
+        return
+    with st.container(border=True):
+        total = sum(int(info.get("passages") or 0) for info in sources.values())
+        card_title("Sources in the knowledge base", f"Version {manifest.get('version', '?')} · {len(sources)} sources · "
+                   f"{total:,} open-source passages plus Harrison's",
+                   trailing=badge("Cited or silent", "green"))
+        rows = []
+        for name, info in sources.items():
+            link = info.get("website") or ""
+            license_text = str(info.get("license") or "")
+            tone = "amber" if "non-commercial" in license_text.lower() or "copyright" in license_text.lower() else "green"
+            rows.append([
+                f"<b>{escape(str(info.get('label') or name))}</b><br><small>{escape(str(info.get('publisher') or ''))}</small>",
+                str(info.get("documents") or "—"), f"{int(info.get('passages') or 0):,}" if info.get("passages") else "—",
+                badge(license_text[:60] or "—", tone),
+                f'<a href="{escape(link)}" target="_blank">{escape(link[:60])}</a>' if link.startswith("http") else escape(str(info.get("file") or "")),
+            ])
+        render_html_table(["Source", "Documents", "Passages", "License", "Link"], rows)
+        catalog = folder / "KB_Source_Catalog.xlsx"
+        if catalog.exists():
+            st.download_button("Download the catalog of every document with its link (.xlsx)", data=catalog.read_bytes(),
+                               file_name="KB_Source_Catalog.xlsx", icon=":material/download:", key="kb_catalog_dl",
+                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        documents = sorted((folder / "open_sources" / "documents").glob("*.docx"))
+        if documents:
+            with st.expander(f"Read the sources as Word documents ({len(documents)} files)"):
+                columns = st.columns(2)
+                for index, path in enumerate(documents):
+                    columns[index % 2].download_button(
+                        path.stem.replace("_", " "), data=path.read_bytes(), file_name=path.name, icon=":material/description:",
+                        key=f"kb_doc_{path.stem}", use_container_width=True,
+                        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        st.caption("Amber licenses need care outside an internal demo: Harrison's is a copyrighted textbook and StatPearls is "
+                   "CC BY-NC-ND (non-commercial). Everything else is U.S. Government public domain or CC BY / CC0.")
+
+
 def show_knowledge_base():
     render_page("knowledge_base")
     page_title(
-        "KNOWLEDGE BASE", "Clinical Guideline Search", "Search the local guideline knowledge base used by CDS (TF-IDF + ChromaDB)"
+        "KNOWLEDGE BASE", "Clinical Guideline Search",
+        "Harrison's plus open sources: StatPearls, PMC guidelines, CDC, USPSTF, CMS coverage, MedlinePlus, FDA labels, MED-RT",
     )
+    _render_kb_sources()
     with st.container(border=True):
         query_col, k_col, go_col = st.columns([6.5, 1.5, 2], vertical_alignment="bottom")
         query = query_col.text_input("Query", placeholder="e.g. community-acquired pneumonia severity assessment", key="kb_query")

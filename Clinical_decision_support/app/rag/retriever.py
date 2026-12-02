@@ -50,17 +50,21 @@ def _deduplicate(chunks):
     return selected
 
 
-def _matches(metadata, sources, title):
-    return (not sources or metadata.get("source") in sources) and (not title or str(metadata.get("title", "")).lower() == title.lower())
+def _matches(metadata, sources, title, sections=()):
+    return ((not sources or metadata.get("source") in sources)
+            and (not title or str(metadata.get("title", "")).lower() == title.lower())
+            and (not sections or metadata.get("section") in sections))
 
 
-def retrieve_chunks(query, candidates=RETRIEVAL_CANDIDATES, results=RETRIEVAL_RESULTS, sources=None, title=None):
-    """Top passages for a query; `sources` limits to those metadata sources, `title` to one document (e.g. a drug label)."""
+def retrieve_chunks(query, candidates=RETRIEVAL_CANDIDATES, results=RETRIEVAL_RESULTS, sources=None, title=None, sections=None):
+    """Top passages for a query; `sources` limits to those metadata sources, `title` to one document (e.g. a drug label),
+    `sections` to named sections (e.g. StatPearls "Treatment / Management")."""
     _ensure_index()
     sources = tuple(sources or ())
+    sections = tuple(sections or ())
     backend = KB_BACKEND_FILE.read_text(encoding="utf-8").strip() if KB_BACKEND_FILE.exists() else "tfidf"
     if backend == "tfidf":
-        return _retrieve_tfidf(query, results, sources, title)
+        return _retrieve_tfidf(query, results, sources, title, sections)
     from app.rag.vector_store import get_collection
 
     collection = get_collection()
@@ -70,7 +74,8 @@ def retrieve_chunks(query, candidates=RETRIEVAL_CANDIDATES, results=RETRIEVAL_RE
     query_embedding = get_embedding_model().encode(
         [query], normalize_embeddings=True, convert_to_numpy=True
     )[0].tolist()
-    filters = ([{"source": {"$in": list(sources)}}] if sources else []) + ([{"title": {"$eq": title}}] if title else [])
+    filters = (([{"source": {"$in": list(sources)}}] if sources else []) + ([{"title": {"$eq": title}}] if title else [])
+               + ([{"section": {"$in": list(sections)}}] if sections else []))
     where = filters[0] if len(filters) == 1 else ({"$and": filters} if filters else None)
     response = collection.query(
         query_embeddings=[query_embedding],
@@ -95,7 +100,7 @@ def _tfidf_index(_stamp):
     return vectorizer, load_npz(VECTOR_DB_MATRIX), json.loads(KB_CHUNKS_FILE.read_text(encoding="utf-8"))
 
 
-def _retrieve_tfidf(query, results, sources=(), title=None):
+def _retrieve_tfidf(query, results, sources=(), title=None, sections=()):
     if not VECTOR_DB_VECTORIZER.exists() or not VECTOR_DB_MATRIX.exists() or not KB_CHUNKS_FILE.exists():
         raise FileNotFoundError("TF-IDF knowledge-base artifacts are missing. Please rebuild the knowledge base.")
     stamp = tuple(path.stat().st_mtime_ns for path in (VECTOR_DB_VECTORIZER, VECTOR_DB_MATRIX, KB_CHUNKS_FILE))
@@ -105,7 +110,7 @@ def _retrieve_tfidf(query, results, sources=(), title=None):
     for index in scores.argsort()[::-1]:
         if scores[index] <= 0 or len(picked) >= max(results * 3, results + 5):
             break
-        if _matches(chunks[index]["metadata"], sources, title):
+        if _matches(chunks[index]["metadata"], sources, title, sections):
             picked.append({"text": chunks[index]["text"], "metadata": chunks[index]["metadata"], "distance": 1 - scores[index]})
     return _deduplicate(picked)[:results]
 
@@ -118,7 +123,11 @@ def retrieve_documents(query, top_k=5):
     total_chars = 0
     for chunk in chunks:
         metadata = chunk["metadata"]
-        if "page" in metadata:
+        if metadata.get("title") and "harrison" not in str(metadata.get("source", "")).lower():
+            location = " · ".join(str(metadata[key]) for key in ("title", "section") if metadata.get(key))
+            if metadata.get("url"):
+                location += f" · {metadata['url']}"
+        elif "page" in metadata:
             location = f"page {metadata['page']}"
         else:
             location = f"block {metadata.get('block', '?')}"

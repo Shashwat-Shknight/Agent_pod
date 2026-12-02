@@ -47,3 +47,4 @@ CDS_MAX_PROBLEMS = _env_number("CDS_MAX_PROBLEMS", 5, int)
 CDS_PASSAGES_PER_PROBLEM = _env_number("CDS_PASSAGES_PER_PROBLEM", 2, int)
 CDS_SUMMARY_TOP_K = _env_number("CDS_SUMMARY_TOP_K", 5, int)
 CDS_MIN_RETRIEVAL_SCORE = _env_number("CDS_MIN_RETRIEVAL_SCORE", 0.08)  # below this a passage is not evidence
+CDS_MAX_CONTEXT_CHARS = _env_number("CDS_MAX_CONTEXT_CHARS", 26000, int)  # evidence sent to the model, all sources
